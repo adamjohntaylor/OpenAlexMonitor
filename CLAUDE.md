@@ -1,0 +1,38 @@
+# Open Alex Monitor (OAM)
+
+A web app, installed from GitHub Pages, that shows new OpenAlex articles matching saved Boolean searches, lets them be tagged, and emails them as an `.enw` file for Nota Bene's Ibidem. Modelled on Bay13. One user, one Android phone. No build step and no libraries.
+
+## Files
+- `index.html`: the whole app (styles, storage, OpenAlex, export, screens). `APP_VERSION` is near the top of the script.
+- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (`'v1'` and `'1'`). It ignores other sites, so OpenAlex and Google requests are never cached.
+- `apps-script/Code.gs`, `apps-script/SETUP.md`: the email script the user runs in his Google account. `SCRIPT_VERSION` there and in `index.html` must match. Raise both only when he must paste new code, and tell him so.
+- `tests/test.js`: `node tests/test.js [screenshot folder]`. Real Chrome at 412 x 915, made-up replies. Runs the real `Code.gs` with stand-ins for Google's services.
+
+## Rules that are easy to break
+- **Public repository.** No email address, key, script address, passphrase, search or tag, in code, tests or pull requests.
+- **Shared browser storage.** All of the user's GitHub Pages apps share one origin. Every name starts with `oam-`, and nothing else is ever cleared.
+- **Never lose saved data.** IndexedDB `oam-db` version 1: store `articles` (key `id`), store `meta` (`searches`, `settings`, `lastCheck`, `pendingSend`, `format`). `format` is 1. A change of format needs a conversion and a test of it.
+- **The set-up date never changes.** `search.since` is the phone's local date when the search was made. Editing keeps it. Records dated before it are dropped even if OpenAlex returns them.
+- **Always ask for everything since set-up**, and compare IDs, so late arrivals are caught. `keep()` refreshes an article's details but never its `tags`, `seen` or `sent`.
+- **"Sent" only when the script confirms it.** An unsent batch keeps its request id (`pendingSend`), and the script refuses to email the same id twice within six hours.
+
+## OpenAlex
+- `GET https://api.openalex.org/?oql=...`; the query is made in `buildOql()`. Over 8,000 characters it is posted as JSON to the same address.
+- Searches are validated free at `/query/oql/...`. OpenAlex silently accepts some slips (`AND AND`, a leading `AND`), so `checkWords()` catches those first.
+- At most 10,000 records (100 pages of 100) per search.
+- A 429 is a spent allowance if the message says so or the remaining-allowance header is 0. Otherwise it is a rate limit: wait and retry.
+- Papers dated only by year are stored as 1 January, and only by month as the 1st. The user chose no special treatment: the plain date rule applies.
+- For a book chapter, `raw_source_name` is often the book title. When it is only the series, the title is left out and flagged.
+
+## The .enw file
+The user's Ibidem drops every record after the first when importing RIS, so the app writes EndNote-tagged files. Rules, from his own tests:
+- Windows-1252, CRLF, one blank line between records.
+- The last record ends with `%U https://eof.invalid/`, because Ibidem drops the last line of a file.
+- `%R` is a bare DOI. Page ranges use an en dash. No `%S`. Journal articles have no `%I`.
+- Bytes 0xAE and 0xAF open and close Nota Bene codes, so they are never written.
+- Tags go in `%K`, one per line. Ibidem separates keywords with `;`, so a tag cannot contain one.
+- Titles keep the publisher's capitals.
+- Names: `lastFirst()` marks any it cannot be sure of, and the export screen lists them.
+
+## Changes
+One branch and one pull request each. Merge only when the user says "publish". Just before merging, take the next number, put it in `index.html` and `sw.js`, and add a line to `CHANGELOG.md`.

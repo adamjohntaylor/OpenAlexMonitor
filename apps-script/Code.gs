@@ -1,7 +1,7 @@
 /**
  * Open Alex Monitor: email script.
  *
- * Emails one RIS file, as an attachment, to one address. It runs in your own
+ * Emails one .enw file (for Ibidem), as an attachment, to one address. It runs in your own
  * Google account. The address and the passphrase are NOT in this file. They are
  * kept in Project Settings > Script Properties:
  *
@@ -10,11 +10,12 @@
  *
  * The app posts JSON as text/plain:
  *   { passphrase, action: "check" }                       tests the link, sends nothing
- *   { passphrase, action: "send", id, filename, ris, count }
+ *   { passphrase, action: "send", id, filename, data, count }   data is the file in base64
  * and reads back { ok: true, ... } or { ok: false, error: "..." }.
  */
+var SCRIPT_VERSION = 2;
 var MIN_PASSPHRASE = 12;
-var MAX_RIS_CHARS = 5000000;
+var MAX_DATA_CHARS = 20000000;
 
 function doPost(e) {
   try {
@@ -51,9 +52,10 @@ function handle_(body) {
   if (req.action !== 'send') return { ok: false, error: 'bad-request' };
 
   if (!/^[\w-]{8,64}$/.test(req.id || '')) return { ok: false, error: 'bad-request' };
-  if (!/^[\w .-]{1,80}\.ris$/.test(req.filename || '')) return { ok: false, error: 'bad-request' };
-  if (typeof req.ris !== 'string' || !/^\uFEFF?TY  - /.test(req.ris)) return { ok: false, error: 'not-ris' };
-  if (req.ris.length > MAX_RIS_CHARS) return { ok: false, error: 'too-big' };
+  if (!/^[\w .-]{1,80}\.enw$/.test(req.filename || '')) return { ok: false, error: 'bad-request' };
+  // Every .enw file starts with "%0 ", which is "JTAg" in base64.
+  if (typeof req.data !== 'string' || req.data.indexOf('JTAg') !== 0) return { ok: false, error: 'bad-file' };
+  if (req.data.length > MAX_DATA_CHARS) return { ok: false, error: 'too-big' };
 
   // One request at a time, and the same id is never emailed twice. If the phone
   // loses the reply and tries again, it is told about the first email instead.
@@ -68,10 +70,10 @@ function handle_(body) {
     MailApp.sendEmail({
       to: s.to,
       subject: 'Open Alex Monitor: ' + (n === 1 ? '1 article' : n + ' articles'),
-      body: 'The RIS file is attached.\n\nSent by Open Alex Monitor.',
+      body: 'The .enw file for Ibidem is attached.\n\nSent by Open Alex Monitor.',
       name: 'Open Alex Monitor',
-      attachments: [Utilities.newBlob('', 'application/x-research-info-systems', req.filename)
-        .setDataFromString(req.ris, 'UTF-8')]
+      // Raw bytes, because Ibidem needs Windows-1252 and not UTF-8.
+      attachments: [Utilities.newBlob(Utilities.base64Decode(req.data), 'application/octet-stream', req.filename)]
     });
     cache.put('sent-' + req.id, '1', 21600);
     return { ok: true, action: 'send', id: req.id };
@@ -90,5 +92,6 @@ function settings_() {
 }
 
 function reply_(o) {
+  o.script = SCRIPT_VERSION;
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
