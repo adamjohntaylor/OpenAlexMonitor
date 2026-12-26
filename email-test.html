@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>OAM email test</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:560px;padding:20px 16px 40px;font:17px/1.45 system-ui,Roboto,Arial,sans-serif;background:#f2f4f8;color:#141a26}
+h1{font-size:1.4rem;margin:0 0 4px}
+p{margin:0 0 16px}
+label{display:block;font-weight:600;margin:16px 0 4px}
+input{width:100%;min-height:50px;padding:10px 12px;font:inherit;border:1.5px solid #6b7488;border-radius:10px;background:#fff;color:inherit}
+button{width:100%;min-height:54px;margin-top:14px;font:inherit;font-weight:700;border-radius:12px;border:2px solid #24407f;background:#fff;color:#24407f}
+button.main{background:#24407f;color:#fff}
+button:disabled{opacity:.5}
+#out{margin-top:20px;padding:14px;border-radius:12px;background:#fff;border-left:6px solid #6b7488;overflow-wrap:anywhere}
+#out.good{border-color:#1b7a43}#out.bad{border-color:#b3261e}
+#out b{display:block}
+small{color:#4a5366}
+</style>
+</head>
+<body>
+<h1>Email test</h1>
+<p>Checks that this phone can send an RIS file through your Google script and read its reply. Nothing you type here is saved.</p>
+<form id="f" autocomplete="off">
+  <label for="url">Script address</label>
+  <input id="url" type="url" inputmode="url" placeholder="https://script.google.com/…/exec" autocapitalize="off" spellcheck="false">
+  <label for="pass">Passphrase</label>
+  <input id="pass" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <button type="button" id="check">1. Check the link (sends nothing)</button>
+  <button type="button" id="send" class="main">2. Send a test email</button>
+</form>
+<div id="out" role="status"><b>Not tested yet</b><span>Fill in both boxes, then tap button 1.</span></div>
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id);};
+var WHY={
+  'wrong-passphrase':'The passphrase does not match OAM_PASSPHRASE in the script properties.',
+  'not-set-up':'The script properties are not right yet.',
+  'daily-limit':'Google\u2019s daily email limit for your account is used up. Try again tomorrow.',
+  'not-ris':'The script did not recognise the file as RIS.',
+  'too-big':'The file is too big.',
+  'bad-request':'The script did not understand the request. The code in the editor may be out of date.',
+  'script-error':'The script stopped with an error.'
+};
+// An invented article. The accents and the dash show whether UTF-8 survives the trip.
+function ris(){
+  return ['TY  - JOUR','AU  - Example, Zo\u00eb','AU  - Nu\u00f1ez Test, Andr\u00e9',
+    'TI  - Open Alex Monitor test record \u2013 please delete','T2  - Journal of Test Records',
+    'PY  - 2026','DA  - 2026/12/27/','VL  - 1','IS  - 2','SP  - 3','EP  - 4',
+    'AB  - An invented record that checks the email script.','KW  - test','ER  - ',''].join('\r\n');
+}
+var pendingId=null;
+function newId(){var a=new Uint8Array(12);crypto.getRandomValues(a);return Array.from(a,function(b){return ('0'+b.toString(16)).slice(-2);}).join('');}
+function show(kind,head,text){$('out').className=kind;$('out').innerHTML='<b></b><span></span>';$('out').firstChild.textContent=head;$('out').lastChild.textContent=text;}
+function busy(on){$('check').disabled=$('send').disabled=on;}
+
+async function post(url,body){
+  var ctl=new AbortController(),t=setTimeout(function(){ctl.abort();},45000);
+  try{
+    // A plain string body goes as text/plain, so the browser asks no preflight question.
+    var res=await fetch(url,{method:'POST',body:JSON.stringify(body),credentials:'omit',redirect:'follow',signal:ctl.signal});
+    var text=await res.text();
+    try{return {read:true,data:JSON.parse(text)};}catch(e){return {read:false,why:'The answer was a web page, not the script\u2019s reply (code '+res.status+'). Check that \u201cWho has access\u201d is set to Anyone.'};}
+  }catch(e){
+    return {read:false,why:navigator.onLine===false?'This phone is offline.':(e.name==='AbortError'?'No answer after 45 seconds.':'The browser could not read a reply ('+e.message+').')};
+  }finally{clearTimeout(t);}
+}
+async function run(action){
+  var url=$('url').value.trim(),pass=$('pass').value.trim();
+  if(!/^https:\/\/script\.google\.com\/(a\/)?macros\/.+\/exec$/.test(url)&&!window.OAM_TEST_ANY_URL){show('bad','Check the script address','It should start with https://script.google.com/macros/ and end in /exec.');return;}
+  if(!pass){show('bad','Type the passphrase','It is the one you saved in the script properties.');return;}
+  var body={passphrase:pass,action:action};
+  if(action==='send'){pendingId=pendingId||newId();body.id=pendingId;body.filename='oam-test.ris';body.ris=ris();body.count=1;}
+  busy(true);show('','Working\u2026','Waiting for the script to answer.');
+  var r=await post(url,body);busy(false);
+  if(!r.read){show('bad','No reply could be read',r.why+(action==='send'?' The email may still have been sent, so look in your inbox.':''));return;}
+  if(r.data&&r.data.ok===true&&r.data.action===action){
+    if(action==='check'){show('good','The link works','This phone read the script\u2019s reply. Now tap button 2.');return;}
+    pendingId=null;
+    show('good','Sent',(r.data.repeat?'The script had already sent this one, so it did not send it twice.':'The script confirmed that it sent the email.')+' Look for oam-test.ris in your university inbox, and in Junk.');return;
+  }
+  var d=r.data||{};show('bad','The script refused',(WHY[d.error]||'It gave no reason that this page knows.')+(d.detail?' '+d.detail+'.':''));
+}
+$('check').onclick=function(){run('check');};
+$('send').onclick=function(){run('send');};
+$('f').onsubmit=function(e){e.preventDefault();run('check');};
+})();
+</script>
+</body>
+</html>
