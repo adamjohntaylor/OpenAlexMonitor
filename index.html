@@ -98,7 +98,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.1.0';
+var APP_VERSION='2.1.1';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -839,6 +839,10 @@ document.addEventListener('submit',function(e){e.preventDefault();var b=$('find'
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id==='newtag'){e.preventDefault();addNewTag();}});
 
 /* ---------- swipe a card left: read, and deleted. Swipe it right: into First pass. The message after a reset is swiped away the same way. ---------- */
+// The find box keeps the cursor after the keyboard closes, and render() gives it back, which brings the keyboard up again.
+// So the box lets go when a card is swiped, when anything outside it is tapped, and when the keyboard is put away.
+function leaveFind(){var e=document.activeElement;if(e&&e.id==='find')e.blur();}
+document.addEventListener('click',function(e){if(!e.target.closest('.finder'))leaveFind();},true);
 var drag=null;
 function endDrag(e){
   if(!drag||e.pointerId!==drag.pid)return;var d=drag;drag=null;if(!d.on)return;
@@ -855,7 +859,7 @@ document.addEventListener('pointermove',function(e){
   var dx=e.clientX-drag.x,dy=Math.abs(e.clientY-drag.y),box=drag.card.parentNode;
   if(drag.held)return;
   if(!drag.on){if(dy>10&&dy>=Math.abs(dx)){drag=null;return;}if(Math.abs(dx)<10)return;
-    var a=A.get(drag.id);drag.on=true;if(dx>0&&(!a||a.sent)){drag.held=true;return;}   // the reset message and archived cards only go left
+    var a=A.get(drag.id);drag.on=true;leaveFind();if(dx>0&&(!a||a.sent)){drag.held=true;return;}   // the reset message and archived cards only go left
     drag.right=dx>0;box.classList.toggle('right',drag.right);drag.card.classList.add('drag');box.classList.add('going');}
   if(drag.right)dx=-dx;drag.far=dx<-0.35*box.offsetWidth;box.classList.toggle('far',drag.far);   // red or green means letting go now does it
   drag.card.style.transform='translateX('+(drag.right?-1:1)*Math.min(0,dx)+'px)';
@@ -887,6 +891,7 @@ function fitApp(){
   if(h>200&&h!==fitted){
     document.documentElement.style.setProperty('--oam-height',h+'px');
     if(h<fitted&&e&&/^(INPUT|TEXTAREA)$/.test(e.tagName))e.scrollIntoView({block:'center'});   // the keyboard has opened
+    if(fitted&&h>fitted+120)leaveFind();   // the keyboard has closed
     fitted=h;
   }
   if(window.scrollY||document.body.scrollTop){window.scrollTo(0,0);document.body.scrollTop=0;}

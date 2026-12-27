@@ -4,7 +4,7 @@ A web app, installed from GitHub Pages, that shows new OpenAlex articles matchin
 
 ## Files
 - `index.html`: the whole app (styles, storage, OpenAlex, export, screens). `APP_VERSION` is near the top of the script.
-- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (for example `'v2.1.0'` and `'2.1.0'`). It ignores other sites, so OpenAlex and Google requests are never cached.
+- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (for example `'v2.1.1'` and `'2.1.1'`). It ignores other sites, so OpenAlex and Google requests are never cached.
 - `apps-script/Code.gs`, `apps-script/SETUP.md`: the email script the user runs in his Google account. `SCRIPT_VERSION` there and in `index.html` must match. Raise both only when he must paste new code, and tell him so.
 - `tests/pdfsearch-cases.json`: queries, stems and the answers PDFSearch itself gives, which the find box must match.
 - `tests/test.js`: `node tests/test.js [screenshot folder]`. Real Chrome at 412 x 915, made-up replies. Runs the real `Code.gs` with stand-ins for Google's services.

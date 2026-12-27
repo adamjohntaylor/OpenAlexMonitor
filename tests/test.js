@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.1.0'","APP_VERSION='9.9.9'").replace("'v2.1.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.1.1'","APP_VERSION='9.9.9'").replace("'v2.1.1'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -273,6 +273,13 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await o.evaluate(()=>{S[0].name='My search';});ok(await K()==='%K My search|%K to read','the search\'s name is a keyword, with the tags');
   await o.evaluate(()=>{S.push({id:'two',name:'One; two',words:'x',lang:'en',types:['article'],since:S[0].since});A.get('W43').searches.push('two');setTag([A.get('W43')],'my search',true);});ok(await K()==='%K My search|%K One, two|%K to read','two searches: both names; no repeats, no semicolon');
   await o.evaluate(()=>{S.pop();A.get('W43').searches.pop();setTag([A.get('W43')],'my search',false);});
+  const inBox=()=>o.evaluate(()=>document.activeElement.id==='find'),box=()=>o.locator('#find').focus();
+  await box();await swipe('W43',-60,0,'touchEnd',null,350,o);ok(!await inBox(),'a short swipe leaves the find box');
+  await box();await swipe('W43',-260,0,'touchEnd',null,350,o);ok(await ids()==='W41,W42'&&!await inBox(),'swipe left: no keyboard');await box();await o.tap('[data-do=undo]');ok(await ids()==='W41,W42,W43'&&!await inBox(),'undo: no keyboard');
+  await box();await swipe('W43',260,0,'touchEnd',null,350,o);ok(await ids()==='W41,W42'&&!await inBox(),'swipe right: no keyboard');await box();await o.tap('[data-do=recall]');ok(!await inBox(),'First pass: no keyboard');
+  await box();await o.tap('[data-tick=W41]');ok(await o.locator('.card.on').count()===1&&!await inBox(),'tick: no keyboard');await o.tap('main [data-do=untick]');
+  await o.evaluate(()=>{window.__h=915;Object.defineProperty(VisualViewport.prototype,'height',{configurable:true,get(){return window.__h;}});});await box();
+  await o.evaluate(()=>{window.__h=560;fitApp();});ok(await inBox(),'keyboard opening keeps the box');await o.evaluate(()=>{window.__h=915;fitApp();});ok(!await inBox(),'putting the keyboard away leaves the box');await o.evaluate(()=>render());ok(!await inBox(),'so a later redraw does not bring it back');
   await o.tap('[data-do=findhelp]');ok(/pastoral pre\/5 power/.test(await text())&&await o.evaluate(()=>document.querySelector('main').scrollWidth<=412),'help page');await pic('21-find-help');await o.goBack();
   await o.waitForSelector('.card');const ms=await o.evaluate(()=>{const base=A.get('W41');for(let i=0;i<3000;i++){const a=copy(base);a.id='X'+i;a.title+=' '+i;A.set(a.id,a);}setFind('pastoral w/5 power');const t=performance.now();render();return performance.now()-t;});ok(ms<3000,'3,000 articles in '+Math.round(ms)+' ms');
   await c4.close();works=keep;}
