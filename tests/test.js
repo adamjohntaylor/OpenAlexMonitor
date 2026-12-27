@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.3'","APP_VERSION='9.9.9'").replace("'v1.3.3'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.4'","APP_VERSION='9.9.9'").replace("'v1.3.4'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -183,6 +183,17 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('point');s.put('2026-12-27','day');s.put({articles:[]},'dayStart');}));const was=await look();await o.reload();await o.waitForSelector('.card');await calm();
   ok(await look()===was&&await o.evaluate(async()=>{const k=await tx('meta','readonly',s=>s.getAllKeys());return k.includes('point')&&!k.includes('day')&&!k.includes('dayStart');}),'update from 1.2.0 loses nothing');
   await c2.close();works=keep;}
+  // a phone that shows less of the page than it reports
+  {const c3=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,serviceWorkers:'block'});await c3.route('https://api.openalex.org/**',openalex);const o=await c3.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
+  await o.addInitScript(()=>{window.__h=840;Object.defineProperty(VisualViewport.prototype,'height',{get(){return window.__h;}});});
+  await o.goto(URL0);await o.waitForSelector('main');await o.tap('[data-do=add]');await o.fill('#swords','principal');await o.tap('[data-do=savesearch]');await o.waitForSelector('.card');await o.waitForFunction(()=>!checking);
+  const foot=()=>o.evaluate(()=>{const r=document.querySelector('.foot').getBoundingClientRect();return [r.top,r.bottom];}),resize=h=>o.evaluate(h=>{window.__h=h;visualViewport.dispatchEvent(new Event('resize'));},h);
+  ok((await foot())[1]===840,'bottom bar sits inside the part on show');
+  await o.tap('.card input');ok((await foot())[1]===840&&/Clear[\s\S]*Tag[\s\S]*Export 1/.test(await o.innerText('.foot')),'Clear, Tag and Export too');
+  await o.tap('[data-do=settings]');await o.locator('#p').focus();await resize(480);ok(await o.evaluate(()=>document.querySelector('#p').getBoundingClientRect().bottom<=480),'the box being typed in stays above the keyboard');
+  await resize(840);await o.goBack();await o.waitForSelector('.card');ok((await foot())[1]===840,'bar back in place after the keyboard closes');
+  await o.evaluate(()=>{window.__h=420;Object.defineProperty(VisualViewport.prototype,'scale',{configurable:true,get(){return 2;}});visualViewport.dispatchEvent(new Event('resize'));});ok((await foot())[1]===840,'pinch zoom does not squash the page');
+  await c3.close();}
   // update, and neighbours left alone
   served=true;await p.waitForTimeout(300);await tap('settings');ok(await p.evaluate(()=>document.querySelector('main button').dataset.do==='update'),'Check for update is at the top of Settings');await tap('update');await p.waitForFunction(()=>typeof APP_VERSION!=='undefined'&&APP_VERSION==='9.9.9',null,{timeout:15000}).catch(()=>{});ok(await p.evaluate(()=>APP_VERSION)==='9.9.9','Check for update brings the new version');
   await p.waitForTimeout(500);ok(await p.evaluate(async()=>A.size===4&&GONE.size===7&&UNDO.length===1&&localStorage.getItem('bay13')==='keep me'&&await caches.has('bay13-v51')&&(await caches.keys()).filter(k=>/^oam-/.test(k)).length===1&&(await indexedDB.databases()).every(d=>/^oam-/.test(d.name))),'articles and deletions kept through the update; Bay13\'s storage untouched');

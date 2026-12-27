@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 1.3.4**: The bar of buttons at the bottom of the list (Check now, Tag, Export) no longer falls off the screen on the phone.
 - **Version 1.3.3**: The message shown after a reset can be swiped left to remove it.
 - **Version 1.3.2**: The count above the cards is now the number of articles in the list, and follows every deletion, undo and filter.
 - **Version 1.3.1**: The "new articles" count goes down as you delete them, and up again with an undo.
