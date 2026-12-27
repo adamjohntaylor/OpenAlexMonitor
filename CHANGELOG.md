@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 2.1.0**: Each search on the Searches page shows its numbers for a systematic review: retrieved, still to screen, excluded, retained at first pass and exported.
 - **Version 2.0.0**: Find words in the list by PDFSearch's rules: phrases, AND, OR, NOT, leader*, w/5 and pre/5, with stemming or exact matching. The words found are marked. Select all and Unselect all are above the cards. Each exported record has the name of its search as a keyword.
 - **Version 1.7.0**: Swipe an article right in the list to put it in First pass. The First pass button at the bottom of the list brings them all back.
 - **Version 1.6.0**: The start date of a search can be changed on its Edit page.

@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.0.0'","APP_VERSION='9.9.9'").replace("'v2.0.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.1.0'","APP_VERSION='9.9.9'").replace("'v2.1.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -221,7 +221,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await o.waitForSelector('[data-set=search]');await o.selectOption('[data-set=search]',{label:'Deleted searches (Archive)'});ok(await o.locator('.card').count()===1&&await o.evaluate(()=>A.size===1),'deleting a search keeps its archive');await reset();ok(await o.evaluate(()=>S.length===2&&A.size===3),'and a reset restores the search');
   // collapsing, with two searches
   await tp('searches');const opened=()=>o.locator('.item .q').count(),pic=async n=>{if(SHOTS)await o.screenshot({path:SHOTS+'/'+n+'.png'});};await pic('15-collapsed');
-  ok(await o.locator('.item').count()===2&&await opened()===0&&!await o.locator('[data-do=edit]').count(),'searches start collapsed');ok((await o.innerText('.links')).replace(/\s+/g,' ')==='Collapse all | Expand all','links under Add a search');
+  ok(await o.locator('.item').count()===3&&!await o.locator('.nums').count()&&await opened()===0&&!await o.locator('[data-do=edit]').count(),'searches start collapsed');ok((await o.innerText('.links')).replace(/\s+/g,' ')==='Collapse all | Expand all','links under Add a search');
   await o.locator('.fold').nth(1).tap();ok(await opened()===1&&await o.locator('.item').nth(1).locator('.q').count()===1,'tapping a name opens that one');await pic('16-one-open');
   await tp('expandall');ok(await opened()===2,'Expand all');await o.locator('.fold').first().tap();ok(await opened()===1,'tapping again closes it');await tp('collapseall');ok(await opened()===0,'Collapse all');
   await tp('expandall');await o.locator('[data-do=edit]').first().tap();await o.goBack();await o.waitForSelector('.links');ok(await opened()===2,'coming back from Edit keeps them open');
@@ -276,6 +276,31 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await o.tap('[data-do=findhelp]');ok(/pastoral pre\/5 power/.test(await text())&&await o.evaluate(()=>document.querySelector('main').scrollWidth<=412),'help page');await pic('21-find-help');await o.goBack();
   await o.waitForSelector('.card');const ms=await o.evaluate(()=>{const base=A.get('W41');for(let i=0;i<3000;i++){const a=copy(base);a.id='X'+i;a.title+=' '+i;A.set(a.id,a);}setFind('pastoral w/5 power');const t=performance.now();render();return performance.now()-t;});ok(ms<3000,'3,000 articles in '+Math.round(ms)+' ms');
   await c4.close();works=keep;}
+  // the numbers for a systematic review
+  {const c5=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,serviceWorkers:'block'});await c5.route('https://api.openalex.org/**',openalex);const o=await c5.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
+  const keep=works,calm=()=>o.waitForFunction(()=>!checking&&!ui.busy&&!resetting);works=[1,2,3,4,5,6,7,8].map(i=>work(60+i,'Study '+i,day(0)));
+  const add=async(n,w)=>{await o.tap('[data-do=add]');await o.fill('#sname',n);await o.fill('#swords',w);await o.tap('[data-do=savesearch]');await o.waitForSelector('.card');await calm();};
+  const nums=(all)=>o.evaluate(all=>{const n=reviewNumbers(all?'':S[0].id);return [n.retrieved,n.waiting,n.excluded,n.retained,n.later,n.exported].join();},all),sums=()=>o.evaluate(()=>{const n=reviewNumbers(S[0].id);return n.retrieved===n.waiting+n.excluded+n.retained;}),fresh=async()=>{await o.reload();await o.waitForSelector('[data-set=search]');await calm();};
+  await o.goto(URL0);await o.waitForSelector('main');await add('One','principal');ok(await nums()==='8,8,0,0,0,0','all retrieved, none screened');
+  await o.evaluate(async()=>{for(const i of [61,62,63])await deleteArticle('W'+i);for(const i of [64,65,66,67])await passArticle('W'+i);});ok(await nums()==='8,1,3,4,0,0','excluded and retained at first pass');
+  await o.evaluate(()=>recallPass());ok(await nums()==='8,1,3,4,0,0','bringing First pass back does not change the numbers');
+  await o.evaluate(async()=>{await deleteArticle('W64');await markSent([A.get('W65'),A.get('W66')],'file');});ok(await nums()==='8,1,3,4,1,2','excluded later, and exported');
+  await o.evaluate(()=>deleteArticle('W65'));ok(await nums()==='8,1,3,4,1,2','deleting from the archive: still exported');
+  await o.evaluate(()=>undoDelete());await o.evaluate(()=>undoDelete());ok(await nums()==='8,1,3,4,0,2','undo corrects them');await o.evaluate(()=>deleteArticle('W64'));
+  await fresh();ok(await nums()==='8,1,3,4,1,2'&&await sums(),'saved, and unchanged by another check');
+  await o.evaluate(()=>markSent([A.get('W68')],'file'));ok(await nums()==='8,0,3,5,1,3'&&await sums(),'exported without a first pass counts as retained');
+  works.push(work(69,'Study 9',day(0)));await o.tap('[data-do=check]');await calm();ok(await nums()==='9,1,3,5,1,3','a new arrival is added');
+  await o.evaluate(async()=>{await passArticle('W69');await deleteArticle('W67');});ok(await nums()==='9,0,3,6,2,3','more decisions');await o.evaluate(async()=>{await resetToPoint();render();});ok(await nums()==='9,1,3,5,1,3','Reset takes them back');
+  await o.tap('[data-do=searches]');await add('Two','leader');await o.tap('[data-do=searches]');await o.tap('[data-do=expandall]');const tx1=(await o.innerText('main')).replace(/\s+/g,' ');
+  ok(/Retrieved 9 Still to screen 1 Excluded at first pass 3 Retained at first pass 5 Excluded later 1 Exported 3/.test(tx1),'shown on the Searches page');ok(/All searches together Retrieved 9 Found by more than one search 9/.test(tx1)&&await nums(true)==='9,1,3,5,1,3','together: each article counted once');
+  ok(await o.evaluate(()=>document.querySelector('main').scrollWidth<=412),'no sideways scroll: numbers');if(SHOTS)await o.screenshot({path:SHOTS+'/23-numbers.png'});await o.goBack();
+  // an update from 2.0.0, which kept no record
+  await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('log');const r=s.get('point');r.onsuccess=()=>{const q=r.result;delete q.flags;s.put(q,'point');};}));await fresh();ok(await nums()==='9,2,4,3,0,3','after updating, a check finds the deleted ones again');
+  await o.evaluate(()=>passArticle('W69'));await o.evaluate(()=>resetToPoint());ok(await nums()==='9,2,4,3,0,3','and Reset still works');
+  // start date
+  works.push(work(70,'Older',day(-3)));await o.evaluate(d=>{S[0].since=d;return check(false);},day(-5));await o.evaluate(()=>deleteArticle('W70'));ok((await nums()).startsWith('10,'),'earlier start date: older one counted');
+  await o.evaluate(d=>{S[0].since=d;return dropBefore(S[0]);},day(0));ok((await nums()).startsWith('9,'),'later start date: taken out, though it was deleted');
+  await c5.close();works=keep;}
   // a phone that shows less of the page than it reports
   {const c3=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,serviceWorkers:'block'});await c3.route('https://api.openalex.org/**',openalex);const o=await c3.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
   await o.addInitScript(()=>{window.__h=840;Object.defineProperty(VisualViewport.prototype,'height',{get(){return window.__h;}});});
