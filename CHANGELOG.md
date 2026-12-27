@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 1.7.0**: Swipe an article right in the list to put it in First pass. The First pass button at the bottom of the list brings them all back.
 - **Version 1.6.0**: The start date of a search can be changed on its Edit page.
 - **Version 1.5.0**: Searches start collapsed to their names on the Searches page. Tap one to open it, or use Collapse all and Expand all.
 - **Version 1.4.1**: Add a search is now at the top of the Searches page.

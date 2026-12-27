@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.6.0'","APP_VERSION='9.9.9'").replace("'v1.6.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.7.0'","APP_VERSION='9.9.9'").replace("'v1.7.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -83,7 +83,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
     await ev('touchStart',0);for(let i=1;i<=10;i++){await ev('touchMove',i);await p.waitForTimeout(12);}if(during)await during();await ev(end,null);await p.waitForTimeout(rest);await cdp.detach();};
   const has=id=>p.evaluate(i=>A.has(i),id),onPhone=()=>p.evaluate(async()=>({ids:await tx('articles','readonly',s=>s.getAllKeys()),gone:await tx('meta','readonly',s=>s.get('deleted'))}));
   await swipe('W6',-60);ok(await has('W6')&&await p.evaluate(()=>!document.querySelector('.going')&&ui.view==='list'),'short swipe: card springs back, nothing opens');
-  await swipe('W6',260);ok(await has('W6'),'swipe right does nothing');await swipe('W6',-30,-200);ok(await has('W6'),'scrolling does nothing');
+  await swipe('W6',60);ok(await p.evaluate(()=>!A.get('W6').pass&&!document.querySelector('.going,.right')&&ui.view==='list'),'short swipe right: card springs back');await swipe('W6',-30,-200);ok(await has('W6'),'scrolling does nothing');
   await swipe('W6',-260,0,'touchCancel');ok(await has('W6'),'interrupted swipe deletes nothing');
   await swipe('W6',-260,0,'touchEnd',()=>p.evaluate(()=>render()));ok(await has('W6'),'list redrawn mid-swipe: nothing deleted');
   const newBefore=await p.evaluate(()=>countNew());await p.check('[data-tick=W6]');await swipe('W6',-260,0,'touchEnd',()=>shot('3b-swipe'));
@@ -191,6 +191,30 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await tp('searches');await tp('expandall');await tp('delete');await tp('delete');await o.goBack();ok(await o.evaluate(()=>!S.length),'search deleted');await o.evaluate(()=>render());await reset();ok(await look()===at4,'reset brings back a deleted search and its articles');
   await tp('searches');await tp('expandall');await add('Second','leader');await reset();ok(await o.evaluate(()=>S.map(s=>s.name).join())==='First,Second','a new search is not lost');
   await tp('check');await calm();ok(/Nothing new/.test(await T2())&&await o.evaluate(()=>A.size===3),'and checking again works');
+  // First pass
+  {const btn=()=>o.locator('[data-do=recall]'),shown=()=>o.$$eval('.card',e=>e.map(x=>x.dataset.card).sort().join()),snap=async f=>{if(SHOTS)await o.screenshot({path:SHOTS+'/'+f+'.png'});};
+  const all=await shown(),before=await look(),news=await o.evaluate(()=>countNew());ok(await btn().count()===0,'no First pass button while it is empty');
+  await swipe('W21',260,0,'touchCancel',null,350,o);ok(await shown()===all,'interrupted swipe right moves nothing');
+  await o.evaluate(()=>setTag([A.get('W21')],'fp',true));await o.evaluate(()=>render());await o.check('[data-tick=W21]');
+  await swipe('W21',260,0,'touchEnd',async()=>{ok(await o.evaluate(()=>{const s=document.querySelector('.swipe.right.far'),a=getComputedStyle(s,'::after');return a.content==='"First pass"'&&getComputedStyle(s).backgroundColor==='rgb(27, 110, 62)';}),'green First pass message');await snap('18-first-pass');},350,o);
+  ok(await shown()==='W23,W24'&&await o.evaluate(()=>!ticks.size)&&await btn().innerText()==='First pass (1)','swipe right: out of the list, unticked, button appears');
+  ok(!/fp/.test(await o.innerText('[data-set=tag]'))&&await o.evaluate(()=>countNew())===news-1,'not in the counts or the tag menu');
+  await swipe('W23',260,0,'touchEnd',null,350,o);ok(await btn().innerText()==='First pass (2)'&&await shown()==='W24','a second joins it');await snap('19-first-pass-button');
+  await o.reload();await o.waitForSelector('.card');await calm();await tp('check');await calm();ok(await shown()==='W24'&&await btn().innerText()==='First pass (2)','kept after a reload and a check');
+  await tp('searches');await tp('expandall');ok(/1 article and 2 in First pass/.test(await T2()),'Searches page counts it');await o.goBack();await o.waitForSelector('.card');
+  await swipe('W24',260,0,'touchEnd',null,350,o);ok(await o.locator('.card').count()===0&&await btn().count()===1,'button still there with an empty list');
+  await o.selectOption('[data-set=show]','new');await o.selectOption('[data-set=search]',{label:'Second'});await o.evaluate(()=>{A.get('W21').searches=[S[0].id];A.get('W23').seen=true;});
+  await tp('recall');ok(await shown()===all&&await btn().count()===0,'button brings all back, past the filters, and goes');
+  ok(await o.evaluate(async()=>(await tx('articles','readonly',s=>s.getAll())).every(a=>!('pass' in a))),'and the store is empty on the phone');
+  // reset: that Check now was tapped with two in First pass
+  await reset();ok(await btn().innerText()==='First pass (2)'&&await shown()==='W24','reset puts First pass back to how it was at Check now');await tp('recall');await tp('check');await calm();
+  await swipe('W23',260,0,'touchEnd',null,350,o);await reset();ok(await shown()===all&&await btn().count()===0,'and undoes later swipes');
+  // archived cards, sending, tagged button row, deleted search
+  await o.evaluate(async()=>{await passArticle('W21');await markSent([A.get('W21')],'file');ui.search='archive:'+S[0].id;render();});ok(await shown()==='W21'&&await btn().count()===0,'an article that is sent is only in the archive');
+  await swipe('W21',260,0,'touchEnd',null,350,o);ok(await shown()==='W21'&&await btn().count()===0,'archived cards do not swipe right');await reset();
+  await o.evaluate(()=>{passArticle('W23');ui.tag='fp';render();});await snap('20-four-buttons');ok(await o.evaluate(()=>{const f=document.querySelector('.foot');return f.children.length===4&&f.scrollWidth<=412&&f.getBoundingClientRect().bottom<=915;}),'four buttons fit');await o.evaluate(()=>{ui.tag='';render();});
+  await tp('searches');await tp('expandall');for(let i=0;i<2;i++){const d=o.locator('[data-do=delete]').first();await d.tap();await d.tap();}await o.goBack();await o.waitForSelector('[data-do=recall]');await tp('recall');ok(/W23/.test(await shown()),'deleting its search keeps a First pass card');await reset();
+  await o.evaluate(async()=>{await setTag([A.get('W21')],'fp',false);A.get('W23').seen=false;await putArticles([...A.values()]);});await tp('check');await calm();ok(await shown()===all,'all back in the list');}
   // the archive, a reset and a deleted search
   await o.evaluate(async()=>{await markSent([A.get('W21')],'file');render();});ok(await o.locator('.card').count()===2,'one archived');await reset();ok(await o.locator('.card').count()===3,'reset brings it back to the list');
   await o.evaluate(async()=>{await setTag([A.get('W21')],'early',false);await markSent([A.get('W21')],'file');});await tp('searches');await tp('expandall');for(let i=0;i<2;i++){const d=o.locator('[data-do=delete]').first();await d.tap();await d.tap();}await o.goBack();
