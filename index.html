@@ -80,7 +80,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1.3.1';
+var APP_VERSION='1.3.2';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -238,11 +238,11 @@ function fromOpenAlex(w){
 }
 // Saves one page of results. Deleted articles stay deleted. Details are refreshed; tags, "seen" and "sent" are never touched.
 async function keep(s,results){
-  var changed=[],fresh=[];   // fresh: the IDs of articles not seen before
+  var changed=[],fresh=0;
   results.forEach(function(w){
     var n=fromOpenAlex(w);if(!n.date||n.date<s.since||GONE.has(n.id))return;
     var old=A.get(n.id);
-    if(!old){n.searches=[s.id];n.tags=[];n.seen=false;n.sent=null;n.found=new Date().toISOString();A.set(n.id,n);changed.push(n);fresh.push(n.id);return;}
+    if(!old){n.searches=[s.id];n.tags=[];n.seen=false;n.sent=null;n.found=new Date().toISOString();A.set(n.id,n);changed.push(n);fresh++;return;}
     var before=JSON.stringify(old);
     Object.keys(n).forEach(function(k){old[k]=n[k];});
     if(old.searches.indexOf(s.id)<0)old.searches.push(s.id);
@@ -257,7 +257,7 @@ async function check(quiet,tapped){
   if(checking||resetting||!S.length)return;
   if(navigator.onLine===false){note={bad:!quiet,text:'No connection. Your saved articles are still here.'};render();return;}
   checking=true;note=null;render();
-  var fresh=[],problems=[],done=0,point=tapped?makePoint():null;
+  var fresh=0,problems=[],done=0,point=tapped?makePoint():null;
   for(var i=0;i<S.length;i++){
     var s=S[i];
     try{
@@ -266,7 +266,7 @@ async function check(quiet,tapped){
         if(point){POINT=point;point=null;}   // only once OpenAlex has answered
         if(S.indexOf(s)<0)break;
         total=Math.min(MAX_PAGES,Math.ceil(((r.meta&&r.meta.count)||0)/100));
-        fresh=fresh.concat(await keep(s,r.results||[]));
+        fresh+=await keep(s,r.results||[]);
         if(!(r.results||[]).length)break;
       }
       if(r.meta&&r.meta.count>MAX_PAGES*100)problems.push('\u201c'+s.name+'\u201d matches '+r.meta.count.toLocaleString('en-AU')+' articles. OpenAlex only hands over the newest 10,000, so make it narrower.');
@@ -279,9 +279,9 @@ async function check(quiet,tapped){
   }
   await putMeta('point',POINT);
   if(done===S.length){LAST=new Date().toISOString();await putMeta('lastCheck',LAST);}
-  else if(done||fresh.length)problems.push('The check did not finish. '+(fresh.length?plural(fresh.length,'new article')+' saved so far.':''));
+  else if(done||fresh)problems.push('The check did not finish. '+(fresh?plural(fresh,'new article')+' saved so far.':''));
   checking=false;
-  note=problems.length?{bad:true,text:problems.join(' ')}:fresh.length?{fresh:fresh}:{text:'Nothing new.'};
+  note=problems.length?{bad:true,text:problems.join(' ')}:fresh?null:{plain:true,text:'Nothing new.'};
   render();
 }
 
@@ -403,8 +403,11 @@ function exportList(){return ui.exp.map(function(i){return A.get(i);}).filter(Bo
 function countNew(){var n=0;A.forEach(function(a){if(!a.seen)n++;});return n;}
 function who(a){var n=a.authors.map(function(x){return x.n;});return n.length?(n.length>3?n.slice(0,2).join(', ')+' and '+(n.length-2)+' others':n.join(', ')):'No author given';}
 function sentText(a){return a.sent?'<span class="sent">'+(a.sent.how==='email'?'Sent':'Saved to file')+' '+esc(niceTime(a.sent.at).split(',')[0])+'</span>':'';}
-// The count of new articles is worked out each time, so it falls as they are deleted and rises with an undo.
-function countNote(n){if(!n||!n.fresh)return n;var left=n.fresh.filter(function(i){return A.has(i);}).length;return {text:left?plural(left,'new article')+'.':'No new articles left.'};}
+// Above the cards: how many there are now, with the current filters. Worked out each time, so it follows every change.
+function countLine(n,count){
+  if(!count)return msg(n);
+  var total=plural(count,'article')+'.';return n&&n.plain?msg({text:n.text+' '+total}):msg(n)+msg({text:total});
+}
 function msg(n){return n?'<div class="msg'+(n.bad?' bad':n.good?' good':'')+'" role="status">'+esc(n.text)+'</div>':'';}
 function header(title,sub,right){return '<div class="bar">'+(ui.view==='list'?'':'<button class="back" data-do="back" aria-label="Back">\u2190</button>')+'<h1>'+esc(title)+(sub?'<small>'+esc(sub)+'</small>':'')+'</h1>'+(right||'')+'</div>';}
 function opt(v,t,sel){return '<option value="'+esc(v)+'"'+(v===sel?' selected':'')+'>'+esc(t)+'</option>';}
@@ -415,7 +418,7 @@ V.list=function(){
   if(!S.length&&!A.size)return h+'<main>'+warnings()+'<div class="empty"><b>No searches yet</b>Add a search. From today on, OAM shows you new articles that match it.<button class="main wide" data-do="add">Add a search</button></div></main>';
   h+='<div class="filters"><select data-set="search" aria-label="Search">'+opt('','All searches',ui.search)+S.map(function(s){return opt(s.id,s.name,ui.search);}).join('')+'</select>'+
     '<select data-set="show" aria-label="Show">'+opt('all','All',ui.show)+opt('new','New ('+n+')',ui.show)+'</select>'+
-    '<select data-set="tag" aria-label="Tag">'+opt('','Any tag',ui.tag)+allTags().map(function(t){return opt(t[0],t[0]+' ('+t[1]+')',ui.tag);}).join('')+'</select></div><main>'+warnings()+msg(countNote(note));
+    '<select data-set="tag" aria-label="Tag">'+opt('','Any tag',ui.tag)+allTags().map(function(t){return opt(t[0],t[0]+' ('+t[1]+')',ui.tag);}).join('')+'</select></div><main>'+warnings()+countLine(note,list.length);
   h+=list.slice(0,ui.limit).map(function(a){var on=ticks.has(a.id);
     return '<div class="swipe"><div class="card'+(a.seen?' seen':'')+(on?' on':'')+'" data-card="'+esc(a.id)+'"><label><input type="checkbox" data-tick="'+esc(a.id)+'"'+(on?' checked':'')+' aria-label="Tick '+esc(a.title)+'"></label><button class="open" data-do="open" data-id="'+esc(a.id)+'"><b>'+(a.seen?'':'<span class="new">NEW</span>')+esc(a.title)+'</b>'+
       '<span class="meta">'+esc(who(a))+'</span><span class="meta">'+esc([hostName(a),niceDate(a.date)].filter(Boolean).join(' \u00b7 '))+(a.sent?' \u00b7 '+sentText(a):'')+'</span>'+

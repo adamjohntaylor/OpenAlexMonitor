@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 1.3.2**: The count above the cards is now the number of articles in the list, and follows every deletion, undo and filter.
 - **Version 1.3.1**: The "new articles" count goes down as you delete them, and up again with an undo.
 - **Version 1.3.0**: Reset today is now Reset. It undoes everything done since the last tap on Check now, and brings back searches deleted since then.
 - **Version 1.2.0**: An undo button at the top of the list puts back articles deleted by swiping, up to the last three. Reset today, in Settings, puts the list back to how it was at the start of the day.

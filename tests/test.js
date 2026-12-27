@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.1'","APP_VERSION='9.9.9'").replace("'v1.3.1'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.2'","APP_VERSION='9.9.9'").replace("'v1.3.2'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -98,12 +98,13 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   // undo
   works.push(work(10,'Undo A',day(0)),work(11,'Undo B',day(0)),work(12,'Undo C',day(0)),work(13,'Undo D',day(0)));await tap('check');await settled();
   await p.evaluate(()=>{const a=A.get('W13');a.tags=['kept tag'];a.seen=true;putArticles([a]);});const undos=()=>p.locator('[data-do=undo]').count();
-  const count=()=>p.innerText('.msg');ok(await count()==='4 new articles.','counter after a check');
-  await swipe('W8',-260);ok(await count()==='4 new articles.','deleting an article from an earlier check leaves it alone');await tap('undo');
-  const seen=[];for(const i of [10,11,12,13]){await swipe('W'+i,-260);seen.push(await count());}ok(seen.join('|')==='3 new articles.|2 new articles.|1 new article.|No new articles left.','counter falls with each deletion');
+  const count=()=>p.locator('.msg').last().innerText(),cards=()=>p.locator('.card').count(),said=async()=>await count()===(await cards()===1?'1 article.':await cards()+' articles.');
+  ok(await said()&&await cards()===9,'counter is the number of cards');
+  const seen=[];for(const i of [10,11,12,13]){await swipe('W'+i,-260);seen.push(await count());}ok(seen.join('|')==='8 articles.|7 articles.|6 articles.|5 articles.','counter falls with each deletion');
+  await p.selectOption('[data-set=tag]','chapter 2');ok(await cards()===1&&await said(),'counter follows a filter');await p.selectOption('[data-set=tag]','');
   ok(await undos()===1&&(await p.innerText('[data-do=undo]')).trim()==='','undo button shows, symbol only');await shot('3c-undo');await side('list with undo');
   const gap=await p.evaluate(()=>document.querySelector('.bar h1').getBoundingClientRect().height);ok(gap<50,'title still fits on one line');
-  await tap('undo');ok(await count()==='1 new article.','and rises with an undo');ok(await p.evaluate(()=>A.has('W13')&&A.get('W13').tags.join()==='kept tag'&&A.get('W13').seen&&!A.has('W12')),'undo brings back the newest first, tags and all');
+  await tap('undo');ok(await count()==='6 articles.','and rises with an undo');ok(await p.evaluate(()=>A.has('W13')&&A.get('W13').tags.join()==='kept tag'&&A.get('W13').seen&&!A.has('W12')),'undo brings back the newest first, tags and all');
   await onPhone();   // lets the write finish
   await p.reload();await p.waitForSelector('.card');await settled();ok(await undos()===1&&await has('W13'),'undo still there after a reload; restored article saved');
   await tap('undo');await tap('undo');ok(await has('W12')&&await has('W11')&&await p.evaluate(()=>!A.get('W12').seen),'three undone, still NEW if it was');ok(await undos()===0&&!(await has('W10')),'the fourth cannot be undone; button gone');
@@ -145,7 +146,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await p.fill('#swords',Array.from({length:700},(_,i)=>'wellbeing'+i).join(' OR '));await tap('savesearch');await p.waitForSelector('.card');await settled();
   ok(await p.evaluate(()=>S.length===1&&S[0].since)===since,'editing keeps the set-up date');const lq=asked.filter(a=>!a.validate).pop();ok(lq.method==='POST'&&lq.p.per_page===100,'long search sent as a post');ok(asked.every(a=>a.url.length<8190||a.validate),'no search address over the limit');
   // many pages, and a check that stops half way
-  await p.evaluate(()=>{S[0].words='principal';});big=250;mode='breaks';await tap('check');await settled();ok(/did not finish.*200 new/.test(await T('main')),'stopped half way: keeps what came');mode='';await tap('check');await settled();ok(/50 new/.test(await T('main')),'next check picks up the rest');await tap('more');ok((await titles()).length===160,'long list opens in parts');big=0;
+  await p.evaluate(()=>{S[0].words='principal';});big=250;mode='breaks';await tap('check');await settled();ok(/did not finish.*200 new/.test(await T('main')),'stopped half way: keeps what came');mode='';await tap('check');await settled();ok(await p.evaluate(()=>[...A.values()].filter(a=>/^Bulk/.test(a.title)).length)===250,'next check picks up the rest');ok(await cards()===80&&await count()===await p.evaluate(()=>visible().length)+' articles.','counter includes cards behind Show more');await tap('more');ok((await titles()).length===160,'long list opens in parts');big=0;
   // deleting
   await tap('searches');await tap('delete');ok(await p.evaluate(()=>S.length)===1,'one tap does not delete');await tap('delete');ok(await p.evaluate(()=>S.length===0&&A.size===5&&[...A.values()].every(a=>a.tags.length)),'deleting keeps tagged articles');await p.goBack();
   await c.setOffline(true);await swipe('W2',-260);await c.setOffline(false);ok(!(await has('W2'))&&(await onPhone()).gone.join()==='W6,W7,W10,W11,W12,W13,W2','a tagged article can be swiped away, offline too');
