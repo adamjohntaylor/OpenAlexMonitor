@@ -37,9 +37,11 @@ main.pad{padding:16px 16px 32px}
 .swipe{position:relative;margin-bottom:8px;border-radius:12px}
 .swipe.going{background:var(--mut)}.swipe.far{background:var(--bad)}
 .swipe.going::after{content:'Delete';position:absolute;right:18px;top:50%;transform:translateY(-50%);color:#fff;font-weight:700}
-.card,.card *{touch-action:pan-y}
+.swipe.note.far{background:var(--navy2)}.swipe.note::after{content:'Remove'}
+.swipe .msg{position:relative;z-index:1;margin:0;transition:transform .14s}
+.card,.card *,.swipe .msg{touch-action:pan-y}
 .card{position:relative;z-index:1;display:flex;transition:transform .14s;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.card.drag{transition:none}
+.card.drag,.swipe .msg.drag{transition:none}
 .card.on{border-color:var(--navy2);background:#f2f7ff}
 .card label{flex:none;width:50px;display:flex;justify-content:center;padding-top:14px}
 .card input{width:24px;height:24px;margin:0;accent-color:var(--navy)}
@@ -72,7 +74,7 @@ ul.plain{margin:6px 0 0;padding-left:20px}ul.plain li{margin-bottom:4px;overflow
 a{color:var(--navy2)}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);width:max-content;max-width:88%;padding:11px 16px;border-radius:12px;background:#131a24;color:#fff;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
-@media (prefers-reduced-motion:reduce){#toast,.card{transition:none}}
+@media (prefers-reduced-motion:reduce){#toast,.card,.swipe .msg{transition:none}}
 </style>
 </head>
 <body>
@@ -80,7 +82,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1.3.2';
+var APP_VERSION='1.3.3';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -408,7 +410,7 @@ function countLine(n,count){
   if(!count)return msg(n);
   var total=plural(count,'article')+'.';return n&&n.plain?msg({text:n.text+' '+total}):msg(n)+msg({text:total});
 }
-function msg(n){return n?'<div class="msg'+(n.bad?' bad':n.good?' good':'')+'" role="status">'+esc(n.text)+'</div>':'';}
+function msg(n){if(!n)return '';var box='<div class="msg'+(n.bad?' bad':n.good?' good':'')+'" role="status"'+(n.swipe?' data-card="note"':'')+'>'+esc(n.text)+'</div>';return n.swipe?'<div class="swipe note">'+box+'</div>':box;}
 function header(title,sub,right){return '<div class="bar">'+(ui.view==='list'?'':'<button class="back" data-do="back" aria-label="Back">\u2190</button>')+'<h1>'+esc(title)+(sub?'<small>'+esc(sub)+'</small>':'')+'</h1>'+(right||'')+'</div>';}
 function opt(v,t,sel){return '<option value="'+esc(v)+'"'+(v===sel?' selected':'')+'>'+esc(t)+'</option>';}
 
@@ -513,7 +515,7 @@ var DO={
   reset:async function(b){
     if(checking||sending||resetting)return;
     if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to reset';setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Reset';}},4000);return;}
-    resetting=true;try{await resetToPoint();note={good:true,text:'Everything since your last Check now has been undone.'};}catch(e){note={bad:true,text:'The reset did not work: '+e.message};}
+    resetting=true;try{await resetToPoint();note={good:true,swipe:true,text:'Everything since your last Check now has been undone.'};}catch(e){note={bad:true,text:'The reset did not work: '+e.message};}
     resetting=false;ui.tag='';ui.search='';ui.show='all';ui.limit=80;if(ui.view==='settings')back();else render();
   },
   untick:function(){ticks.clear();render();},
@@ -567,12 +569,12 @@ document.addEventListener('change',function(e){
 });
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id==='newtag'){e.preventDefault();addNewTag();}});
 
-/* ---------- swipe a card left: read, and deleted ---------- */
+/* ---------- swipe a card left: read, and deleted. The message after a reset is swiped away the same way. ---------- */
 var drag=null;
 function endDrag(e){
   if(!drag||e.pointerId!==drag.pid)return;var d=drag;drag=null;if(!d.on)return;
   d.card.classList.remove('drag');
-  if(e.type==='pointerup'&&d.far&&d.card.isConnected){d.card.style.transform='translateX(-101%)';setTimeout(function(){deleteArticle(d.id);render();},140);return;}
+  if(e.type==='pointerup'&&d.far&&d.card.isConnected){d.card.style.transform='translateX(-101%)';setTimeout(function(){if(d.id==='note')note=null;else deleteArticle(d.id);render();},140);return;}
   d.card.style.transform='';setTimeout(function(){d.card.parentNode.classList.remove('going','far');},140);
 }
 document.addEventListener('pointerdown',function(e){

@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 1.3.3**: The message shown after a reset can be swiped left to remove it.
 - **Version 1.3.2**: The count above the cards is now the number of articles in the list, and follows every deletion, undo and filter.
 - **Version 1.3.1**: The "new articles" count goes down as you delete them, and up again with an undo.
 - **Version 1.3.0**: Reset today is now Reset. It undoes everything done since the last tap on Check now, and brings back searches deleted since then.

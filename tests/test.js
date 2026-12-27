@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.2'","APP_VERSION='9.9.9'").replace("'v1.3.2'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.3'","APP_VERSION='9.9.9'").replace("'v1.3.3'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -79,7 +79,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await p.selectOption('[data-set=show]','new');ok((await titles()).length===4,'filter by new');await p.selectOption('[data-set=show]','all');
   // swiping
   // The touch session is closed after each swipe: left open, it breaks Playwright's offline mode.
-  const swipe=async(id,dx,dy=0,end='touchEnd',during,rest=350)=>{const cdp=await c.newCDPSession(p);const r=await p.locator(`[data-card=${id}]`).boundingBox(),x=dx<0?340:100,y=r.y+r.height/2,ev=(type,i)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:i===null?[]:[{x:x+dx*i/10,y:y+dy*i/10}]});
+  const swipe=async(id,dx,dy=0,end='touchEnd',during,rest=350,pg=p)=>{const cdp=await pg.context().newCDPSession(pg);const r=await pg.locator(`[data-card=${id}]`).boundingBox(),x=dx<0?340:100,y=r.y+r.height/2,ev=(type,i)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:i===null?[]:[{x:x+dx*i/10,y:y+dy*i/10}]});
     await ev('touchStart',0);for(let i=1;i<=10;i++){await ev('touchMove',i);await p.waitForTimeout(12);}if(during)await during();await ev(end,null);await p.waitForTimeout(rest);await cdp.detach();};
   const has=id=>p.evaluate(i=>A.has(i),id),onPhone=()=>p.evaluate(async()=>({ids:await tx('articles','readonly',s=>s.getAllKeys()),gone:await tx('meta','readonly',s=>s.get('deleted'))}));
   await swipe('W6',-60);ok(await has('W6')&&await p.evaluate(()=>!document.querySelector('.going')&&ui.view==='list'),'short swipe: card springs back, nothing opens');
@@ -166,6 +166,9 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   const at=JSON.stringify([[['W21',['early'],false,false],['W23',[],false,false]],['W22'],['W22'],['First']]);ok(await look()===at,'Check now keeps earlier decisions');
   const act=()=>o.evaluate(async()=>{await setTag([...A.values()],'late',true);await markSent([A.get('W21')],'file');await deleteArticle('W21');await deleteArticle('W23');});
   await act();await reset();ok(await look()===at&&await saved()===at&&/has been undone/.test(await T2()),'reset: exactly as it was at Check now, and saved');
+  const note=()=>o.locator('[data-card=note]').count();await swipe('note',-60,0,'touchEnd',null,350,o);ok(await note()===1,'short swipe leaves the reset message');
+  await swipe('note',-260,0,'touchEnd',async()=>{if(SHOTS)await o.screenshot({path:SHOTS+'/13-message.png'});},350,o);ok(await note()===0&&!/has been undone/.test(await T2())&&/2 articles\./.test(await T2()),'swipe removes the reset message, not the count');
+  ok(await look()===at&&await saved()===at,'and touches no article');
   // opening the app checks by itself: that must not move the point, nor lose what it finds
   await act();works.push(work(24,'Four',day(0)));await o.reload();await o.waitForSelector('.card');await calm();await o.evaluate(()=>deleteArticle('W24'));await reset();
   const at4=at.replace("['W23',","").replace('["W23",[],false,false]','["W23",[],false,false],["W24",[],false,false]');ok(await look()===at4&&await saved()===at4,'reopening the app does not move the point; what it found is kept as new');
