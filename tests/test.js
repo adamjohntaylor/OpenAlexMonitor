@@ -1,0 +1,120 @@
+/* Runs the app in Chrome at phone size, with made-up OpenAlex and Google replies.
+   Needs Node and Playwright:  node tests/test.js [folder for screenshots] */
+const http=require('http'),fs=require('fs'),path=require('path'),vm=require('vm');
+let pw;try{pw=require('playwright');}catch(e){pw=require(process.env.PLAYWRIGHT||'/opt/npm-tools/node_modules/playwright');}
+const ROOT=path.join(__dirname,'..'),SHOTS=process.argv[2];
+let n=0,bad=0;const ok=(c,m)=>{n++;if(!c)bad++;console.log((c?'ok    ':'FAIL  ')+m);};
+const day=o=>{const d=new Date();d.setDate(d.getDate()+o);return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);};
+const work=(id,title,date,x={})=>Object.assign({id:'https://openalex.org/W'+id,doi:'https://doi.org/10.1234/test.'+id,display_name:title,publication_date:date,publication_year:+date.slice(0,4),type:'article',language:'en',
+  authorships:[{author:{display_name:'Alex Example'},raw_author_name:'Alex Example'}],primary_location:{landing_page_url:'https://example.org/'+id,raw_source_name:'Journal of Test Records',source:{display_name:'Journal of Test Records',type:'journal',issn_l:'1234-5678',host_organization_name:'Test Press'}},
+  biblio:{volume:'12',issue:'3',first_page:'101',last_page:'119'},abstract_inverted_index:{This:[0],record:[1],is:[2],invented:[3]}},x);
+const names=(...l)=>l.map(a=>({author:{display_name:a[0]},raw_author_name:a[1]||a[0]}));
+let works=[
+  work(1,'The day before set-up',day(-1)),
+  work(2,'Principal wellbeing in <i>small</i> schools: a three-year study &amp; review',day(0),{authorships:names(['Zoë Example'],['Ana García López'],['Pieter van der Berg'],['John Q. Smith'],['Wei Chen','Chen, Wei'],['میلاد دارابی','Milad Darabi'])}),
+  work(3,'Burnout among school leaders ≥ 50',day(1),{type:'review',abstract_inverted_index:{'Łódź':[0],'®HK1':[1],'α':[2],'%0':[3],'50%':[4],'Глава':[5]}}),
+  work(4,'A chapter on leading with hope',day(0),{type:'book-chapter',primary_location:{raw_source_name:'Leading with Hope',source:{display_name:'Studies in Tests',type:'book series',host_organization_name:'Test Press'}}}),
+  work(5,'A chapter whose book is unknown',day(0),{type:'book-chapter',doi:null,primary_location:{raw_source_name:'Studies in Tests',source:{display_name:'Studies in Tests',type:'book series'}}})];
+let mode='',asked=[],mail=[],cache={},scriptMode='',big=0;
+const reply=(r,status,o,h={})=>r.fulfill({status,contentType:'application/json',headers:Object.assign({'access-control-allow-origin':'*','access-control-expose-headers':'X-RateLimit-Remaining, X-RateLimit-Remaining-USD, X-RateLimit-Reset, Retry-After'},h),body:JSON.stringify(o)});
+let rateHits=0;
+async function openalex(r){
+  const u=new URL(r.request().url()),q=u.searchParams;let p={oql:q.get('oql'),page:+q.get('page')};
+  if(r.request().method()==='POST')p=JSON.parse(r.request().postData());
+  asked.push({url:u.href,method:r.request().method(),p,validate:u.pathname.startsWith('/query/oql/')});
+  if(mode==='down')return r.abort('connectionreset');
+  if(mode==='spent')return reply(r,429,{error:'Rate limit exceeded',message:'Insufficient budget. This request costs $0.001 but you only have $0 remaining.'},{'X-RateLimit-Remaining-USD':'0','X-RateLimit-Reset':'3600'});
+  if(mode==='rate'&&rateHits++<1)return reply(r,429,{error:'Too many requests',message:'Slow down'},{'Retry-After':'1','X-RateLimit-Remaining-USD':'0.9'});
+  if(mode==='key')return reply(r,401,{error:'Invalid or missing API key',message:'API key not found.'});
+  if(u.pathname.startsWith('/query/oql/')){return /badword/.test(decodeURIComponent(u.pathname))?reply(r,400,{validation:{valid:false,errors:[{message:'Failed to parse OQL: something odd  Fix: write it differently'}]}}):reply(r,200,{oql:'x'});}
+  if(big)return p.page===3&&mode==='breaks'?reply(r,429,{error:'x',message:'daily budget'},{}):reply(r,200,{meta:{count:big},results:Array.from({length:Math.min(100,big-(p.page-1)*100)},(_,i)=>work(9000+(p.page-1)*100+i,'Bulk '+((p.page-1)*100+i),day(0)))});
+  reply(r,200,{meta:{count:works.length},results:p.page>1?[]:works});
+}
+const props={OAM_TO:'someone@example.org',OAM_PASSPHRASE:'correct horse battery'};
+const gs={console,PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]||null})},LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},CacheService:{getScriptCache:()=>({get:k=>cache[k]||null,put:(k,v)=>{cache[k]=v;}})},
+  MailApp:{getRemainingDailyQuota:()=>9,sendEmail:m=>mail.push(m)},Utilities:{base64Decode:s=>Buffer.from(s,'base64'),newBlob:(bytes,type,name)=>({bytes,type,name})},ContentService:{MimeType:{},createTextOutput:t=>({t,setMimeType(){return this;}})}};
+vm.createContext(gs);vm.runInContext(fs.readFileSync(ROOT+'/apps-script/Code.gs','utf8'),gs);
+async function google(r){
+  if(scriptMode==='old')return reply(r,200,{ok:false,error:'bad-request'});
+  const t=gs.doPost({postData:{contents:r.request().postData()}}).t;
+  if(scriptMode==='lost')return r.abort('connectionreset');
+  if(scriptMode==='html')return r.fulfill({status:200,contentType:'text/html',headers:{'access-control-allow-origin':'*'},body:'<html>Sign in</html>'});
+  reply(r,200,JSON.parse(t));
+}
+let served=null;
+const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1'","APP_VERSION='2'").replace("'v1'","'v2'"));
+  s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
+(async()=>{
+  await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
+  const b=await pw.chromium.launch(),c=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,acceptDownloads:true});
+  await c.route('https://api.openalex.org/**',openalex);await c.route('https://script.google.com/**',google);
+  const p=await c.newPage();p.on('pageerror',e=>ok(false,'page error: '+e.message));
+  p.on('console',m=>{if(/Content Security/.test(m.text()))ok(false,m.text());});
+  const T=s=>p.innerText(s||'#app'),tap=(d,x='')=>p.tap(`[data-do="${d}"]${x}`),shot=async f=>{if(SHOTS){await p.waitForTimeout(150);await p.screenshot({path:SHOTS+'/'+f+'.png'});}};
+  const settled=()=>p.waitForFunction(()=>!checking&&!ui.busy&&!sending);
+  const titles=()=>p.$$eval('.card b',e=>e.map(x=>x.innerText.trim()));
+  const side=async w=>ok(await p.evaluate(()=>document.documentElement.scrollWidth<=412&&document.querySelector('main').scrollWidth<=412),'no sideways scroll: '+w);
+  await p.goto(URL0);await p.waitForSelector('main');await p.evaluate(()=>{localStorage.setItem('bay13','keep me');return caches.open('bay13-v51');});
+  await shot('1-first-open');ok(/No searches yet/.test(await T()),'first open');
+  // adding a search
+  await tap('add');const save=async w=>{await p.fill('#swords',w);await tap('savesearch');await settled();return T('main');};
+  for(const [w,re] of [['',/Type the words/],['(a OR b',/closing bracket is missing/],['a) OR (b',/no opening bracket/],['"school leader',/quotation mark/],['pr* AND x',/three letters/],['*ship',/cannot start/],['leader AND AND well',/side by side/],['leader OR',/nothing after OR/],['AND leader',/nothing before AND/],['leader, well',/not commas/],['()',/empty pair/]])ok(re.test(await save(w)),'bad search caught here: '+(w||'(blank)'));
+  ok(!asked.length,'none of those were sent to OpenAlex');
+  ok(/something odd.*suggests: write it differently/.test(await save('badword')),'OpenAlex\'s own fix is shown');await shot('2b-bad-search');
+  await p.fill('#sname','School leaders and wellbeing');mode='down';ok(/could not be reached/.test(await save('leader')),'no connection while saving');ok(await p.inputValue('#sname')==='School leaders and wellbeing','typed name survives an error');mode='';
+  await p.fill('#swords','(“school leadership” OR principal*) AND (wellbeing OR burnout) NOT hospital*');await p.evaluate(()=>{ui.err='';render();document.activeElement.blur();});await shot('2-new-search');await side('edit');
+  asked=[];await tap('savesearch');await p.waitForSelector('.card');await settled();
+  const q=asked.find(a=>!a.validate);ok(asked[0].validate,'checked for free first');
+  ok(q.p.oql===`get works since ${day(0)} about (("school leadership" OR principal*) AND (wellbeing OR burnout) NOT hospital*) where language is en and type is (article or review or book-chapter), newest first`,'query as specified');
+  ok(new URL(q.url).pathname==='/'&&/per_page=100/.test(q.url)&&!/api_key|created/.test(q.url),'root address, 100 a page');
+  let t=await titles();ok(!t.some(x=>/day before/.test(x)),'dated the day before set-up: left out');ok(t.some(x=>/small schools: a three-year study & review/.test(x)),'dated the same day: kept, title tidied');ok(t.length===4,'four kept');ok(/Leading with Hope ·/.test(await T('main')),'list shows the book, not the series');
+  await shot('3-articles');await side('list');
+  // late arrival; tags survive
+  await p.tap('.card .open');await p.fill('#newtag','to read; chapter 2');await tap('newtag');await shot('4-article');await side('article');await p.goBack();await p.waitForSelector('.card');
+  works.push(work(6,'A late arrival',day(0)));await tap('check');await settled();
+  ok((await p.$$eval('.card',e=>e.filter(x=>/late arrival/.test(x.innerText)&&/NEW/.test(x.innerText)).length))===1,'late arrival shows as new');ok((await titles()).length===5,'no duplicates');
+  ok((await p.$$('.card.seen')).length===1&&(await p.$$('.card .tag')).length===2,'seen and tags kept after a check');
+  await p.selectOption('[data-set=tag]','to read');ok((await titles()).length===1,'filter by tag');ok(/Export all 1/.test(await T('.foot')),'export all with a tag');await p.selectOption('[data-set=tag]','');
+  await p.selectOption('[data-set=show]','new');ok((await titles()).length===4,'filter by new');await p.selectOption('[data-set=show]','all');
+  // tag several, export
+  for(const i of [2,3,4,5])await p.check(`[data-tick=W${i}]`);await shot('5-ticked');await tap('tagticked');await tap('tag','[data-tag="to read"]');ok(await p.evaluate(()=>['W2','W3','W4','W5'].every(i=>A.get(i).tags.includes('to read'))),'tag several at once');await shot('5b-tag-several');await p.goBack();
+  await tap('export');await tap('send');await settled();ok(/Add the script address/.test(await T('main'))&&!mail.length,'email needs settings first');await p.goBack();
+  await tap('settings');await p.fill('#u','https://example.com');await tap('saveset');ok(/Nothing was saved/.test(await T('main')),'wrong script address caught');
+  await p.fill('#k','test-key');await p.fill('#u','https://script.google.com/macros/s/TEST/exec');await p.fill('#p','wrong');await tap('testlink');await settled();ok(/does not match/.test(await T('main')),'wrong passphrase');
+  await p.fill('#p',props.OAM_PASSPHRASE);scriptMode='old';await tap('testlink');await settled();ok(/older version/.test(await T('main')),'old script noticed');scriptMode='';
+  await tap('testlink');await settled();ok(/link works/.test(await T('main'))&&!mail.length,'link check sends nothing');await shot('7-settings');await side('settings');await p.goBack();
+  await tap('export');await shot('6-export');await side('export');const ex=await T('main');
+  ok(/García López|Berg/.test(ex)&&!/Smith, John/.test(ex)&&!/Chen/.test(ex),'unsure names flagged, sure ones not');ok(/only the series, Studies in Tests/.test(ex),'missing book title flagged');ok(/Ł became L/.test(ex)&&/α became alpha/.test(ex),'changed letters listed');ok(/cannot store[\s\S]*Глава/.test(ex)&&!/دارابی/.test(ex),'lost words listed; Latin spelling of a name preferred');
+  scriptMode='lost';await tap('send');await settled();ok(/could be read/.test(await T('main'))&&!(await p.evaluate(()=>!!A.get('W2').sent)),'lost reply: not called sent');
+  scriptMode='html';await tap('send');await settled();ok(/web page/.test(await T('main')),'sign-in page explained');
+  await p.reload();await settled();for(const i of [2,3,4,5])await p.check(`[data-tick=W${i}]`);await tap('export');
+  scriptMode='';await tap('send');await settled();ok(/not sent again/.test(await T('main'))&&mail.length===1,'retry, even after a reload, does not send twice');await shot('6b-sent');
+  const at=mail[0].attachments[0],txt=at.bytes.toString('latin1');if(SHOTS)fs.writeFileSync(SHOTS+'/export.enw',at.bytes);
+  ok(mail[0].to===props.OAM_TO&&/^oam-[\d-]+\.enw$/.test(at.name),'right address and file name');
+  ok(txt.startsWith('%0 ')&&!/[^\r]\n/.test(txt)&&txt.endsWith('%U https://eof.invalid/\r\n\r\n')&&txt.split('%U').length===2,'CRLF and the throwaway last line');
+  ok(at.bytes.includes(Buffer.from([0x5a,0x6f,0xeb]))&&!/[\xae\xaf]/.test(txt)&&/%P 101\x96119/.test(txt),'Windows-1252 letters, en dash, no Nota Bene code marks');
+  ok(/%A van der Berg, Pieter/.test(txt)&&/%A Chen, Wei/.test(txt)&&/%A Smith, John Q\./.test(txt),'names turned round');
+  ok(/%0 Book Section[\s\S]*?%B Leading with Hope\r\n/.test(txt)&&!/%B Studies in Tests/.test(txt),'book title, never the series');ok(/%K to read/.test(txt)&&/%R 10\.1234\/test\.2\r\n/.test(txt),'tags as keywords, bare DOI');
+  await tap('back');ok((await p.$$('.sent')).length===4,'marked as sent');
+  await p.check('[data-tick=W6]');await tap('export');const [dl]=await Promise.all([p.waitForEvent('download'),tap('savefile')]);ok(/^oam-.*\.enw$/.test(dl.suggestedFilename())&&fs.readFileSync(await dl.path()).toString().startsWith('%0 '),'Save file');await tap('back');
+  // key is sent, reload, offline
+  asked=[];await tap('check');await settled();ok(/api_key=test-key/.test(asked[0].url),'API key sent in the address');
+  await p.waitForFunction(()=>navigator.serviceWorker.controller);await c.setOffline(true);await p.reload();await p.waitForSelector('.card');ok((await titles()).length===5&&(await p.$$('.card .tag')).length>4,'offline after a reload: articles and tags there');
+  await p.tap('[data-id=W6]');await p.fill('#newtag','offline tag');await tap('newtag');await p.goBack();await tap('check');ok(/No connection/.test(await T('main')),'offline check explained');await shot('8-offline');await p.reload();await p.waitForSelector('.card');ok(/offline tag/.test(await T('main')),'tag added offline is kept');await c.setOffline(false);
+  // allowance, rate limit, key
+  for(const [m,re] of [['spent',/allowance is used up.*renews at about/],['key',/does not recognise your API key/],['down',/could not be reached/]]){mode=m;await tap('check');await settled();ok(re.test(await T('main')),'OpenAlex trouble: '+m);if(m==='spent')await shot('9-spent');}
+  mode='rate';rateHits=0;await tap('check');await settled();ok(/Nothing new/.test(await T('main'))&&rateHits===2,'rate limit: waits and retries');mode='';
+  // editing keeps the date; long search is posted
+  const since=await p.evaluate(()=>{S[0].since='2026-01-05';putMeta('searches',S);return S[0].since;});await tap('searches');await shot('10-searches');await side('searches');await tap('edit');asked=[];
+  await p.fill('#swords',Array.from({length:700},(_,i)=>'wellbeing'+i).join(' OR '));await tap('savesearch');await p.waitForSelector('.card');await settled();
+  ok(await p.evaluate(()=>S.length===1&&S[0].since)===since,'editing keeps the set-up date');const lq=asked.filter(a=>!a.validate).pop();ok(lq.method==='POST'&&lq.p.per_page===100,'long search sent as a post');ok(asked.every(a=>a.url.length<8190||a.validate),'no search address over the limit');
+  // many pages, and a check that stops half way
+  await p.evaluate(()=>{S[0].words='principal';});big=250;mode='breaks';await tap('check');await settled();ok(/did not finish.*200 new/.test(await T('main')),'stopped half way: keeps what came');mode='';await tap('check');await settled();ok(/50 new/.test(await T('main')),'next check picks up the rest');await tap('more');ok((await titles()).length===160,'long list opens in parts');big=0;
+  // deleting
+  await tap('searches');await tap('delete');ok(await p.evaluate(()=>S.length)===1,'one tap does not delete');await tap('delete');ok(await p.evaluate(()=>S.length===0&&A.size===5&&[...A.values()].every(a=>a.tags.length)),'deleting keeps tagged articles');await p.goBack();
+  // update, and neighbours left alone
+  served=true;await p.waitForTimeout(300);await tap('settings');await tap('update');await p.waitForFunction(()=>typeof APP_VERSION!=='undefined'&&APP_VERSION==='2',null,{timeout:15000}).catch(()=>{});ok(await p.evaluate(()=>APP_VERSION)==='2','Check for update brings the new version');
+  await p.waitForTimeout(500);ok(await p.evaluate(async()=>A.size===5&&localStorage.getItem('bay13')==='keep me'&&await caches.has('bay13-v51')&&(await caches.keys()).filter(k=>/^oam-/.test(k)).length===1&&(await indexedDB.databases()).every(d=>/^oam-/.test(d.name))),'articles kept through the update; Bay13\'s storage untouched');
+  console.log((n-bad)+' of '+n+' passed');await b.close();srv.close();process.exit(bad?1:0);
+})().catch(e=>{console.error(e);process.exit(1);});
