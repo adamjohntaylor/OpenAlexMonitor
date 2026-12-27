@@ -5,6 +5,7 @@ let pw;try{pw=require('playwright');}catch(e){pw=require(process.env.PLAYWRIGHT|
 const ROOT=path.join(__dirname,'..'),SHOTS=process.argv[2];
 let n=0,bad=0;const ok=(c,m)=>{n++;if(!c)bad++;console.log((c?'ok    ':'FAIL  ')+m);};
 const day=o=>{const d=new Date();d.setDate(d.getDate()+o);return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);};
+const toList=pg=>pg.evaluate(()=>{A.forEach(a=>{delete a.pass;});render();return putArticles([...A.values()]);});   // for the tests only: everything back in the List
 const work=(id,title,date,x={})=>Object.assign({id:'https://openalex.org/W'+id,doi:'https://doi.org/10.1234/test.'+id,display_name:title,publication_date:date,publication_year:+date.slice(0,4),type:'article',language:'en',
   authorships:[{author:{display_name:'Alex Example'},raw_author_name:'Alex Example'}],primary_location:{landing_page_url:'https://example.org/'+id,raw_source_name:'Journal of Test Records',source:{display_name:'Journal of Test Records',type:'journal',issn_l:'1234-5678',host_organization_name:'Test Press'}},
   biblio:{volume:'12',issue:'3',first_page:'101',last_page:'119'},abstract_inverted_index:{This:[0],record:[1],is:[2],invented:[3]}},x);
@@ -43,7 +44,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.1.1'","APP_VERSION='9.9.9'").replace("'v2.1.1'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.2.0'","APP_VERSION='9.9.9'").replace("'v2.2.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -192,7 +193,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await tp('searches');await tp('expandall');await add('Second','leader');await reset();ok(await o.evaluate(()=>S.map(s=>s.name).join())==='First,Second','a new search is not lost');
   await tp('check');await calm();ok(/Nothing new/.test(await T2())&&await o.evaluate(()=>A.size===3),'and checking again works');
   // First pass
-  {const btn=()=>o.locator('[data-do=recall]'),shown=()=>o.$$eval('.card',e=>e.map(x=>x.dataset.card).sort().join()),snap=async f=>{if(SHOTS)await o.screenshot({path:SHOTS+'/'+f+'.png'});};
+  {const btn=()=>o.locator('[data-stage=first]'),shown=()=>o.$$eval('.card',e=>e.map(x=>x.dataset.card).sort().join()),snap=async f=>{if(SHOTS)await o.screenshot({path:SHOTS+'/'+f+'.png'});};
   const all=await shown(),before=await look(),news=await o.evaluate(()=>countNew());ok(await btn().count()===0,'no First pass button while it is empty');
   await swipe('W21',260,0,'touchCancel',null,350,o);ok(await shown()===all,'interrupted swipe right moves nothing');
   await o.evaluate(()=>setTag([A.get('W21')],'fp',true));await o.evaluate(()=>render());await o.check('[data-tick=W21]');
@@ -204,16 +205,35 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await tp('searches');await tp('expandall');ok(/1 article and 2 in First pass/.test(await T2()),'Searches page counts it');await o.goBack();await o.waitForSelector('.card');
   await swipe('W24',260,0,'touchEnd',null,350,o);ok(await o.locator('.card').count()===0&&await btn().count()===1,'button still there with an empty list');
   await o.selectOption('[data-set=show]','new');await o.selectOption('[data-set=search]',{label:'Second'});await o.evaluate(()=>{A.get('W21').searches=[S[0].id];A.get('W23').seen=true;});
-  await tp('recall');ok(await shown()===all&&await btn().count()===0,'button brings all back, past the filters, and goes');
-  ok(await o.evaluate(async()=>(await tx('articles','readonly',s=>s.getAll())).every(a=>!('pass' in a))),'and the store is empty on the phone');
+  const head=()=>o.innerText('.bar'),inside=()=>o.evaluate(()=>ui.view),where=i=>o.evaluate(i=>A.has(i)?A.get(i).pass:'gone',i),filt=()=>o.evaluate(()=>[ui.search,ui.show,ui.tag].join()),before2=await filt();
+  await tp('stage','[data-stage=first]');ok(await shown()===all&&/^←?\s*First pass/.test(await head())&&/3 articles in First pass/.test(await T2()),'button opens the First pass list, past the filters, and says so');
+  ok(await o.evaluate(()=>getComputedStyle(document.querySelector('.bar')).backgroundColor)==='rgb(27, 110, 62)'&&await o.innerText('.foot')==='Back to the List'&&!await o.$('[data-do=check]'),'green bar, and one clear way back');await snap('24-first-pass-list');
+  await tp('back','.main');await o.waitForSelector('[data-do=check]');ok(await o.locator('.card').count()===0&&await filt()===before2&&/Open Alex Monitor/.test(await head()),'Back to the List: List as it was, filters too');
+  await tp('stage','[data-stage=first]');await o.goBack();await o.waitForSelector('[data-do=check]');ok(await o.evaluate(()=>!ui.stage&&!stack.length),'the phone\'s Back button leaves it too');
+  // inside a card
+  await tp('stage','[data-stage=first]');await tp('open','[data-id=W21]');ok(/Article\s*First pass/.test(await head())&&/Swipe left to delete, right for Second pass\./.test(await T2()),'article page says what swiping does');
+  await swipe('W21',60,0,'touchEnd',null,350,o);ok(await inside()==='article'&&await where('W21')===true&&!await o.$('.going'),'short swipe: page springs back');await swipe('W21',-20,-200,'touchEnd',null,350,o);ok(await inside()==='article','scrolling the page does nothing');
+  await swipe('W21',260,0,'touchEnd',async()=>{ok(await o.evaluate(()=>{const s=document.querySelector('.swipe.right.far');return getComputedStyle(s,'::after').content==='"Second pass"'&&getComputedStyle(s).backgroundColor==='rgb(27, 110, 62)';}),'page swiped right: green, Second pass');await snap('25-page-right');},350,o);
+  await o.waitForSelector('.card');ok(await inside()==='list'&&await where('W21')===2&&await shown()==='W23,W24','moved to Second pass, back at the First pass list');
+  await tp('open','[data-id=W23]');await swipe('W23',-260,0,'touchEnd',async()=>{ok(await o.evaluate(()=>{const s=document.querySelector('.swipe.far');return !s.classList.contains('right')&&getComputedStyle(s,'::after').content==='"Delete"'&&getComputedStyle(s).backgroundColor==='rgb(179, 38, 30)';}),'page swiped left: red, Delete');await snap('26-page-left');},350,o);
+  await o.waitForSelector('.card');ok(await where('W23')==='gone'&&await shown()==='W24','deleted');await tp('undo');ok(await where('W23')===true&&await shown()==='W23,W24','undo puts it back in First pass');
+  await swipe('W23',260,0,'touchEnd',null,350,o);ok(await where('W23')===2&&await shown()==='W24','a card in the First pass list swipes on to Second pass too');
+  await swipe('W24',-260,0,'touchEnd',null,350,o);ok(/First pass is empty/.test(await T2()),'empty First pass says so');await tp('undo');await tp('back','.main');await o.waitForSelector('[data-stage=second]');
+  ok(await o.innerText('[data-stage=second]')==='Second pass (2)'&&await btn().innerText()==='First pass (1)','both buttons on the List');await snap('27-both-buttons');
+  await tp('stage','[data-stage=second]');ok(await shown()==='W21,W23'&&/^←?\s*Second pass/.test(await head()),'Second pass list');await swipe('W21',260,0,'touchEnd',null,350,o);ok(await shown()==='W21,W23','nothing to the right of Second pass');
+  await tp('open','[data-id=W23]');await swipe('W23',260,0,'touchEnd',null,350,o);ok(await inside()==='article'&&await where('W23')===2,'nor on its article page');await o.goBack();await o.waitForSelector('.card');
+  await o.tap('[data-tick=W21]');ok(/Clear[\s\S]*Tag[\s\S]*Export 1/.test(await o.innerText('.foot')),'can be tagged and exported from there');await tp('untick','.foot [data-do]').catch(()=>o.tap('.foot [data-do=untick]'));await o.reload();await o.waitForSelector('[data-stage=second]');await calm();ok(await o.innerText('[data-stage=second]')==='Second pass (2)','kept after a reload');
+  await o.evaluate(()=>deleteArticle('W23'));await o.evaluate(()=>render());await tp('undo');ok(/Put back in Second pass/.test(await o.innerText('#toast')),'undo says where it went');
+  await tp('searches');await tp('expandall');ok(/0 articles, 1 in First pass and 2 in Second pass/.test(await T2()),'Searches page counts both');await o.goBack();await o.waitForSelector('[data-stage=second]');
+  await o.evaluate(()=>{ui.stage='';});await toList(o);await tp('open','[data-id=W21]');ok(!await o.$('main [data-card]')&&!/Swipe left/.test(await T2()),'opened from the List, the page does not swipe');await o.goBack();await o.waitForSelector('.card');
   // reset: that Check now was tapped with two in First pass
-  await reset();ok(await btn().innerText()==='First pass (2)'&&await shown()==='W24','reset puts First pass back to how it was at Check now');await tp('recall');await tp('check');await calm();
+  await reset();ok(await btn().innerText()==='First pass (2)'&&await shown()==='W24'&&!await o.$('[data-stage=second]'),'reset puts both passes back to how they were at Check now');await toList(o);await tp('check');await calm();
   await swipe('W23',260,0,'touchEnd',null,350,o);await reset();ok(await shown()===all&&await btn().count()===0,'and undoes later swipes');
   // archived cards, sending, tagged button row, deleted search
   await o.evaluate(async()=>{await passArticle('W21');await markSent([A.get('W21')],'file');ui.search='archive:'+S[0].id;render();});ok(await shown()==='W21'&&await btn().count()===0,'an article that is sent is only in the archive');
   await swipe('W21',260,0,'touchEnd',null,350,o);ok(await shown()==='W21'&&await btn().count()===0,'archived cards do not swipe right');await reset();
   await o.evaluate(()=>{passArticle('W23');ui.tag='fp';render();});await snap('20-four-buttons');ok(await o.evaluate(()=>{const f=document.querySelector('.foot');return f.children.length===4&&f.scrollWidth<=412&&f.getBoundingClientRect().bottom<=915;}),'four buttons fit');await o.evaluate(()=>{ui.tag='';render();});
-  await tp('searches');await tp('expandall');for(let i=0;i<2;i++){const d=o.locator('[data-do=delete]').first();await d.tap();await d.tap();}await o.goBack();await o.waitForSelector('[data-do=recall]');await tp('recall');ok(/W23/.test(await shown()),'deleting its search keeps a First pass card');await reset();
+  await tp('searches');await tp('expandall');for(let i=0;i<2;i++){const d=o.locator('[data-do=delete]').first();await d.tap();await d.tap();}await o.goBack();await o.waitForSelector('[data-stage=first]');await toList(o);ok(/W23/.test(await shown()),'deleting its search keeps a First pass card');await reset();
   await o.evaluate(async()=>{await setTag([A.get('W21')],'fp',false);A.get('W23').seen=false;await putArticles([...A.values()]);});await tp('check');await calm();ok(await shown()===all,'all back in the list');}
   // the archive, a reset and a deleted search
   await o.evaluate(async()=>{await markSent([A.get('W21')],'file');render();});ok(await o.locator('.card').count()===2,'one archived');await reset();ok(await o.locator('.card').count()===3,'reset brings it back to the list');
@@ -266,7 +286,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await find('coaching');await o.tap('.card input');ok(/Export 1/.test(await o.innerText('.foot')),'found cards can be ticked');await o.tap('[data-do=findclear]');ok(await ids()==='W41,W42,W43'&&!await o.isVisible('.finder .x'),'x clears it');
   await o.evaluate(()=>{setTag([A.get('W43')],'to read',true);render();});ok(await find('"to read"')==='W43'&&await marks()==='to read','finds tags');await o.tap('[data-do=findclear]');
   await o.locator('#find').focus();await o.keyboard.type('pasto');await o.evaluate(()=>render());await o.keyboard.type('ral');ok(await o.inputValue('#find')==='pastoral','typing survives the list being redrawn');await o.tap('.finder [type=submit]');ok(await ids()==='W41,W42','the Find button works');
-  await o.evaluate(()=>passArticle('W43'));await o.evaluate(()=>{recallPass();render();});ok(await ids()==='W41,W42,W43','First pass brings cards back into view');
+  await find('coaching');await o.evaluate(()=>passArticle('W42'));await o.evaluate(()=>render());await o.tap('[data-stage=first]');ok(await ids()==='W42'&&await o.inputValue('#find')==='','First pass opens without the find words');await o.goBack();await o.waitForSelector('[data-do=check]');ok(await ids()==='W43'&&await o.inputValue('#find')==='coaching','and leaving brings them back');await toList(o);await o.tap('[data-do=findclear]');
   await o.tap('[data-do=tickall]');ok(await o.locator('.card.on').count()===3&&/Export 3/.test(await o.innerText('.foot')),'Select all');await o.tap('main [data-do=untick]');ok(!await o.locator('.card.on').count()&&/Check now/.test(await o.innerText('.foot')),'Unselect all');
   await find('coaching');await o.tap('[data-do=tickall]');ok(await o.evaluate(()=>[...ticks].join())==='W43','Select all takes only the cards on show');await pic('22-select-all');await o.tap('[data-do=findclear]');ok(await o.evaluate(()=>!ticks.size),'and a new view starts unselected');
   const K=()=>o.evaluate(()=>new TextDecoder('windows-1252').decode(buildFile([A.get('W43')]).bytes).split('\r\n').filter(l=>/^%K/.test(l)).join('|'));
@@ -276,7 +296,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   const inBox=()=>o.evaluate(()=>document.activeElement.id==='find'),box=()=>o.locator('#find').focus();
   await box();await swipe('W43',-60,0,'touchEnd',null,350,o);ok(!await inBox(),'a short swipe leaves the find box');
   await box();await swipe('W43',-260,0,'touchEnd',null,350,o);ok(await ids()==='W41,W42'&&!await inBox(),'swipe left: no keyboard');await box();await o.tap('[data-do=undo]');ok(await ids()==='W41,W42,W43'&&!await inBox(),'undo: no keyboard');
-  await box();await swipe('W43',260,0,'touchEnd',null,350,o);ok(await ids()==='W41,W42'&&!await inBox(),'swipe right: no keyboard');await box();await o.tap('[data-do=recall]');ok(!await inBox(),'First pass: no keyboard');
+  await box();await swipe('W43',260,0,'touchEnd',null,350,o);ok(await ids()==='W41,W42'&&!await inBox(),'swipe right: no keyboard');await box();await o.tap('[data-stage=first]');ok(!await inBox(),'First pass: no keyboard');await o.goBack();await o.waitForSelector('[data-do=check]');await toList(o);
   await box();await o.tap('[data-tick=W41]');ok(await o.locator('.card.on').count()===1&&!await inBox(),'tick: no keyboard');await o.tap('main [data-do=untick]');
   await o.evaluate(()=>{window.__h=915;Object.defineProperty(VisualViewport.prototype,'height',{configurable:true,get(){return window.__h;}});});await box();
   await o.evaluate(()=>{window.__h=560;fitApp();});ok(await inBox(),'keyboard opening keeps the box');await o.evaluate(()=>{window.__h=915;fitApp();});ok(!await inBox(),'putting the keyboard away leaves the box');await o.evaluate(()=>render());ok(!await inBox(),'so a later redraw does not bring it back');
@@ -287,23 +307,22 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   {const c5=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,serviceWorkers:'block'});await c5.route('https://api.openalex.org/**',openalex);const o=await c5.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
   const keep=works,calm=()=>o.waitForFunction(()=>!checking&&!ui.busy&&!resetting);works=[1,2,3,4,5,6,7,8].map(i=>work(60+i,'Study '+i,day(0)));
   const add=async(n,w)=>{await o.tap('[data-do=add]');await o.fill('#sname',n);await o.fill('#swords',w);await o.tap('[data-do=savesearch]');await o.waitForSelector('.card');await calm();};
-  const nums=(all)=>o.evaluate(all=>{const n=reviewNumbers(all?'':S[0].id);return [n.retrieved,n.waiting,n.excluded,n.retained,n.later,n.exported].join();},all),sums=()=>o.evaluate(()=>{const n=reviewNumbers(S[0].id);return n.retrieved===n.waiting+n.excluded+n.retained;}),fresh=async()=>{await o.reload();await o.waitForSelector('[data-set=search]');await calm();};
-  await o.goto(URL0);await o.waitForSelector('main');await add('One','principal');ok(await nums()==='8,8,0,0,0,0','all retrieved, none screened');
-  await o.evaluate(async()=>{for(const i of [61,62,63])await deleteArticle('W'+i);for(const i of [64,65,66,67])await passArticle('W'+i);});ok(await nums()==='8,1,3,4,0,0','excluded and retained at first pass');
-  await o.evaluate(()=>recallPass());ok(await nums()==='8,1,3,4,0,0','bringing First pass back does not change the numbers');
-  await o.evaluate(async()=>{await deleteArticle('W64');await markSent([A.get('W65'),A.get('W66')],'file');});ok(await nums()==='8,1,3,4,1,2','excluded later, and exported');
-  await o.evaluate(()=>deleteArticle('W65'));ok(await nums()==='8,1,3,4,1,2','deleting from the archive: still exported');
-  await o.evaluate(()=>undoDelete());await o.evaluate(()=>undoDelete());ok(await nums()==='8,1,3,4,0,2','undo corrects them');await o.evaluate(()=>deleteArticle('W64'));
-  await fresh();ok(await nums()==='8,1,3,4,1,2'&&await sums(),'saved, and unchanged by another check');
-  await o.evaluate(()=>markSent([A.get('W68')],'file'));ok(await nums()==='8,0,3,5,1,3'&&await sums(),'exported without a first pass counts as retained');
-  works.push(work(69,'Study 9',day(0)));await o.tap('[data-do=check]');await calm();ok(await nums()==='9,1,3,5,1,3','a new arrival is added');
-  await o.evaluate(async()=>{await passArticle('W69');await deleteArticle('W67');});ok(await nums()==='9,0,3,6,2,3','more decisions');await o.evaluate(async()=>{await resetToPoint();render();});ok(await nums()==='9,1,3,5,1,3','Reset takes them back');
+  const nums=(all)=>o.evaluate(all=>{const n=reviewNumbers(all?'':S[0].id);return [n.retrieved,n.waiting,n.excluded,n.retained,n.toread,n.excluded2,n.retained2,n.later,n.exported].join();},all),sums=()=>o.evaluate(()=>{const n=reviewNumbers(S[0].id);return n.retrieved===n.waiting+n.excluded+n.retained&&n.retained===n.toread+n.excluded2+n.retained2;}),fresh=async()=>{await o.reload();await o.waitForSelector('[data-set=search]');await calm();};
+  await o.goto(URL0);await o.waitForSelector('main');await add('One','principal');ok(await nums()==='8,8,0,0,0,0,0,0,0','all retrieved, none screened');
+  await o.evaluate(async()=>{for(const i of [61,62,63])await deleteArticle('W'+i);for(const i of [64,65,66,67])await passArticle('W'+i);});ok(await nums()==='8,1,3,4,4,0,0,0,0','excluded and retained at first pass');
+  await o.evaluate(async()=>{await deleteArticle('W64');for(const i of [65,66])await passArticle('W'+i);});ok(await nums()==='8,1,3,4,1,1,2,0,0'&&await sums(),'excluded and retained at second pass');
+  await o.evaluate(()=>markSent([A.get('W65')],'file'));ok(await nums()==='8,1,3,4,1,1,2,0,1','exported');await o.evaluate(()=>deleteArticle('W66'));ok(await nums()==='8,1,3,4,1,1,2,1,1','excluded later');
+  await o.evaluate(()=>deleteArticle('W65'));ok(await nums()==='8,1,3,4,1,1,2,1,1','deleting from the archive: still exported');
+  await o.evaluate(()=>undoDelete());await o.evaluate(()=>undoDelete());ok(await nums()==='8,1,3,4,1,1,2,0,1','undo corrects them');
+  await fresh();ok(await nums()==='8,1,3,4,1,1,2,0,1'&&await sums(),'saved, and unchanged by another check');
+  await o.evaluate(()=>markSent([A.get('W68')],'file'));ok(await nums()==='8,0,3,5,1,1,3,0,2'&&await sums(),'exported from the List counts as retained at both');
+  works.push(work(69,'Study 9',day(0)));await o.tap('[data-do=check]');await calm();ok(await nums()==='9,1,3,5,1,1,3,0,2','a new arrival is added');
+  await o.evaluate(async()=>{await passArticle('W69');await passArticle('W69');await deleteArticle('W67');});ok(await nums()==='9,0,3,6,0,2,4,0,2','more decisions');await o.evaluate(async()=>{await resetToPoint();render();});ok(await nums()==='9,1,3,5,1,1,3,0,2'&&await o.evaluate(()=>A.get('W66').pass===2),'Reset takes them back');
   await o.tap('[data-do=searches]');await add('Two','leader');await o.tap('[data-do=searches]');await o.tap('[data-do=expandall]');const tx1=(await o.innerText('main')).replace(/\s+/g,' ');
-  ok(/Retrieved 9 Still to screen 1 Excluded at first pass 3 Retained at first pass 5 Excluded later 1 Exported 3/.test(tx1),'shown on the Searches page');ok(/All searches together Retrieved 9 Found by more than one search 9/.test(tx1)&&await nums(true)==='9,1,3,5,1,3','together: each article counted once');
+  ok(/Retrieved 9 Still to screen 1 Excluded at first pass 3 Retained at first pass 5 Still to read 1 Excluded at second pass 1 Retained at second pass 3 Excluded later 0 Exported 2/.test(tx1),'shown on the Searches page');ok(/All searches together Retrieved 9 Found by more than one search 9/.test(tx1)&&await nums(true)==='9,1,3,5,1,1,3,0,2','together: each article counted once');
   ok(await o.evaluate(()=>document.querySelector('main').scrollWidth<=412),'no sideways scroll: numbers');if(SHOTS)await o.screenshot({path:SHOTS+'/23-numbers.png'});await o.goBack();
   // an update from 2.0.0, which kept no record
-  await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('log');const r=s.get('point');r.onsuccess=()=>{const q=r.result;delete q.flags;s.put(q,'point');};}));await fresh();ok(await nums()==='9,2,4,3,0,3','after updating, a check finds the deleted ones again');
-  await o.evaluate(()=>passArticle('W69'));await o.evaluate(()=>resetToPoint());ok(await nums()==='9,2,4,3,0,3','and Reset still works');
+  await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('log');const r=s.get('point');r.onsuccess=()=>{const q=r.result;delete q.flags;s.put(q,'point');};}));await fresh();ok(await nums()==='9,1,3,5,1,1,3,0,2'&&await sums(),'after updating, a check finds the deleted ones again');
   // start date
   works.push(work(70,'Older',day(-3)));await o.evaluate(d=>{S[0].since=d;return check(false);},day(-5));await o.evaluate(()=>deleteArticle('W70'));ok((await nums()).startsWith('10,'),'earlier start date: older one counted');
   await o.evaluate(d=>{S[0].since=d;return dropBefore(S[0]);},day(0));ok((await nums()).startsWith('9,'),'later start date: taken out, though it was deleted');

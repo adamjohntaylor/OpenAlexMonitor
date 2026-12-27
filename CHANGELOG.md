@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 2.2.0**: First pass is now a list of its own, with a green bar and a way back to the List. In it, swipe a card or its article page left to delete it, or right into Second pass. The review numbers show both passes.
 - **Version 2.1.1**: Swiping or ticking a card no longer brings up the keyboard.
 - **Version 2.1.0**: Each search on the Searches page shows its numbers for a systematic review: retrieved, still to screen, excluded, retained at first pass and exported.
 - **Version 2.0.0**: Find words in the list by PDFSearch's rules: phrases, AND, OR, NOT, leader*, w/5 and pre/5, with stemming or exact matching. The words found are marked. Select all and Unselect all are above the cards. Each exported record has the name of its search as a keyword.
