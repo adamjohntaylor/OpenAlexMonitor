@@ -37,4 +37,4 @@ The user's Ibidem drops every record after the first when importing RIS, so the 
 - Names: `lastFirst()` marks any it cannot be sure of, and the export screen lists them.
 
 ## Changes
-All work is on `main`: no branches and no pull requests. GitHub Pages serves `main`, so a push is a release: push only when the user says "publish". Versions are numbered major.minor.patch (the first release, "Version 1", is 1.0.0). Put the number in `index.html` and `sw.js`, and add a line to `CHANGELOG.md`.
+All work is on `main`: no branches and no pull requests. GitHub Pages serves `main`, so a push is a release. The user has given standing permission (27 December 2026) to publish the changes he asks for without asking again, once the tests pass. Anything he did not ask for still needs his yes. Versions are numbered major.minor.patch (the first release, "Version 1", is 1.0.0). Put the number in `index.html` and `sw.js`, and add a line to `CHANGELOG.md`.
