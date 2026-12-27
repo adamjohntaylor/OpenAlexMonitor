@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.0'","APP_VERSION='9.9.9'").replace("'v1.3.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.1'","APP_VERSION='9.9.9'").replace("'v1.3.1'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -98,10 +98,12 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   // undo
   works.push(work(10,'Undo A',day(0)),work(11,'Undo B',day(0)),work(12,'Undo C',day(0)),work(13,'Undo D',day(0)));await tap('check');await settled();
   await p.evaluate(()=>{const a=A.get('W13');a.tags=['kept tag'];a.seen=true;putArticles([a]);});const undos=()=>p.locator('[data-do=undo]').count();
-  for(const i of [10,11,12,13])await swipe('W'+i,-260);
+  const count=()=>p.innerText('.msg');ok(await count()==='4 new articles.','counter after a check');
+  await swipe('W8',-260);ok(await count()==='4 new articles.','deleting an article from an earlier check leaves it alone');await tap('undo');
+  const seen=[];for(const i of [10,11,12,13]){await swipe('W'+i,-260);seen.push(await count());}ok(seen.join('|')==='3 new articles.|2 new articles.|1 new article.|No new articles left.','counter falls with each deletion');
   ok(await undos()===1&&(await p.innerText('[data-do=undo]')).trim()==='','undo button shows, symbol only');await shot('3c-undo');await side('list with undo');
   const gap=await p.evaluate(()=>document.querySelector('.bar h1').getBoundingClientRect().height);ok(gap<50,'title still fits on one line');
-  await tap('undo');ok(await p.evaluate(()=>A.has('W13')&&A.get('W13').tags.join()==='kept tag'&&A.get('W13').seen&&!A.has('W12')),'undo brings back the newest first, tags and all');
+  await tap('undo');ok(await count()==='1 new article.','and rises with an undo');ok(await p.evaluate(()=>A.has('W13')&&A.get('W13').tags.join()==='kept tag'&&A.get('W13').seen&&!A.has('W12')),'undo brings back the newest first, tags and all');
   await onPhone();   // lets the write finish
   await p.reload();await p.waitForSelector('.card');await settled();ok(await undos()===1&&await has('W13'),'undo still there after a reload; restored article saved');
   await tap('undo');await tap('undo');ok(await has('W12')&&await has('W11')&&await p.evaluate(()=>!A.get('W12').seen),'three undone, still NEW if it was');ok(await undos()===0&&!(await has('W10')),'the fourth cannot be undone; button gone');
