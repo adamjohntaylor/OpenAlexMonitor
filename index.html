@@ -88,6 +88,7 @@ textarea{min-height:130px;resize:vertical}
 .links button{border:0;background:none;padding:8px 10px;color:var(--navy2);text-decoration:underline;font-weight:500}
 .item .fold{display:flex;align-items:center;gap:10px;width:calc(100% + 28px);margin:-12px -14px;padding:12px 14px;border:0;background:none;color:var(--ink);text-align:left;overflow-wrap:anywhere}
 .fold span{flex:1;min-width:0}.fold svg{flex:none;color:var(--mut)}.fold[aria-expanded=true] svg{transform:rotate(180deg)}
+.arch{margin:0 0 10px}.arch button{flex:1}
 .item .row{margin-top:10px}.item .row button{flex:1}
 ul.plain{margin:6px 0 0;padding-left:20px}ul.plain li{margin-bottom:4px;overflow-wrap:anywhere}
 a{color:var(--navy2)}
@@ -101,7 +102,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.2.0';
+var APP_VERSION='2.3.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -140,6 +141,12 @@ function saveDeleted(change){
 function deleteArticle(id){
   var a=A.get(id);if(!a)return;A.delete(id);ticks.delete(id);GONE.add(id);UNDO=UNDO.concat(a).slice(-3);
   return saveDeleted(function(s){s.delete(id);});
+}
+// Takes a whole archive off the phone. The IDs stay in GONE, so no check brings them back, and LOG keeps the numbers.
+// These are not put in UNDO, which holds only three. Reset brings them back, until the next tap on Check now.
+function deleteArchive(list){
+  list.forEach(function(a){A.delete(a.id);ticks.delete(a.id);GONE.add(a.id);});
+  return saveDeleted(function(s){list.forEach(function(a){s.delete(a.id);});});
 }
 function undoDelete(){
   var a=UNDO.pop();if(!a)return;GONE.delete(a.id);A.set(a.id,a);
@@ -574,10 +581,13 @@ async function sendEmail(){
   }catch(e){sendNote={bad:true,text:e instanceof Trouble?e.text:'Something went wrong: '+e.message};}
   sending=false;render();
 }
+function download(list,name){
+  var u=URL.createObjectURL(new Blob([buildFile(list).bytes],{type:'application/octet-stream'})),a=document.createElement('a');
+  a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u);},60000);
+}
 async function saveFile(){
   var list=exportList();if(!list.length)return;
-  var name=fileName(),u=URL.createObjectURL(new Blob([buildFile(list).bytes],{type:'application/octet-stream'})),a=document.createElement('a');
-  a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u);},60000);
+  var name=fileName();download(list,name);
   await markSent(list,'file');ticks.clear();sendNote={good:true,text:'Saved '+name+' to this phone\u2019s Downloads. You can attach it to an email in Gmail. '+(list.length===1?'The article is':'The articles are')+' now in the archive.'};render();
 }
 function markSent(list,how){var at=new Date().toISOString();list.forEach(function(a){a.sent={at:at,how:how};delete a.pass;a.seen=true;logOf(a.id).x=true;});saveLog();return putArticles(list);}
@@ -594,6 +604,8 @@ window.addEventListener('popstate',function(){if(!stack.length)return;var p=stac
 function inArchive(a,id){return !!a.sent&&(id?a.searches.indexOf(id)>=0:!a.searches.length);}   // no id: its search was deleted
 function archiveId(){return /^archive:/.test(ui.search)?ui.search.slice(8):null;}
 function inScope(a){var id=archiveId();return id!==null?inArchive(a,id):(ui.stage?STAGES[ui.stage].is(a):!a.sent&&!a.pass)&&(!ui.search||a.searches.indexOf(ui.search)>=0);}
+function byDate(x,y){return y.date<x.date?-1:y.date>x.date?1:y.found<x.found?-1:y.found>x.found?1:0;}
+function archived(id){return Array.from(A.values()).filter(function(a){return inArchive(a,id);}).sort(byDate);}   // all of it, whatever the filters show
 function archiveName(id){var s=S.find(function(x){return x.id===id;});return (s?s.name:'Deleted searches')+' (Archive)';}
 function searchMenu(){
   var h=opt('','All searches',ui.search),archive=function(id){var v='archive:'+id;return v===ui.search||Array.from(A.values()).some(function(a){return inArchive(a,id);})?opt(v,archiveName(id),ui.search):'';};
@@ -604,7 +616,7 @@ function tagMenu(){var t=allTags(inScope);if(ui.tag&&!t.some(function(x){return 
 function allTags(only){var c={};A.forEach(function(a){if(only&&!only(a))return;a.tags.forEach(function(t){c[t]=(c[t]||0)+1;});});return Object.keys(c).sort(function(x,y){return x.localeCompare(y);}).map(function(t){return [t,c[t]];});}
 function visible(){
   var out=[];A.forEach(function(a){if(inScope(a)&&(ui.show!=='new'||!a.seen)&&(!ui.tag||a.tags.indexOf(ui.tag)>=0)&&(!ui.find||found(a)))out.push(a);});
-  return out.sort(function(x,y){return y.date<x.date?-1:y.date>x.date?1:y.found<x.found?-1:y.found>x.found?1:0;});
+  return out.sort(byDate);
 }
 // What is being found, and the answers so far. An article is worked out again only when its text changes.
 var FOUND={key:'',ast:null,error:'',hits:new Map()};
@@ -659,7 +671,7 @@ V.list=function(){
   if(!st&&!S.length&&!A.size)return h+'<main>'+warnings()+'<div class="empty"><b>No searches yet</b>Add a search. From today on, OAM shows you new articles that match it.<button class="main wide" data-do="add">Add a search</button></div></main>';
   h+='<div class="filters"><select data-set="search" aria-label="Search">'+searchMenu()+'</select>'+
     '<select data-set="show" aria-label="Show">'+opt('all','All',ui.show)+opt('new','New ('+n+')',ui.show)+'</select>'+
-    '<select data-set="tag" aria-label="Tag">'+tagMenu()+'</select></div>'+finder()+'<main>'+warnings()+(FOUND.error&&ui.find?msg({bad:true,text:FOUND.error}):'')+(ui.find&&!FOUND.error?'<div class="links"><button data-do="matching" data-exact="0" aria-pressed="'+!ui.exact+'">Stemming</button>|<button data-do="matching" data-exact="1" aria-pressed="'+ui.exact+'">Exact</button></div>':'')+countLine(st&&note&&note.plain?null:note,list.length)+(list.length?'<div class="links"><button data-do="tickall">Select all</button>|<button data-do="untick">Unselect all</button></div>':'');
+    '<select data-set="tag" aria-label="Tag">'+tagMenu()+'</select></div>'+finder()+'<main>'+warnings()+(FOUND.error&&ui.find?msg({bad:true,text:FOUND.error}):'')+(ui.find&&!FOUND.error?'<div class="links"><button data-do="matching" data-exact="0" aria-pressed="'+!ui.exact+'">Stemming</button>|<button data-do="matching" data-exact="1" aria-pressed="'+ui.exact+'">Exact</button></div>':'')+countLine(st&&note&&note.plain?null:note,list.length)+archiveButtons()+(list.length?'<div class="links"><button data-do="tickall">Select all</button>|<button data-do="untick">Unselect all</button></div>':'');
   h+=list.slice(0,ui.limit).map(function(a){var on=ticks.has(a.id),f=ui.find&&found(a),m=f?f.marks:[],all=a.authors.length<=3&&a.authors.length>0;
     return '<div class="swipe"><div class="card'+(a.seen?' seen':'')+(on?' on':'')+'" data-card="'+esc(a.id)+'"><label><input type="checkbox" data-tick="'+esc(a.id)+'"'+(on?' checked':'')+' aria-label="Tick '+esc(a.title)+'"></label><button class="open" data-do="open" data-id="'+esc(a.id)+'"><b>'+(a.seen?'':'<span class="new">NEW</span>')+marked(a.title,m[0])+'</b>'+
       '<span class="meta">'+(all?marked(who(a),m[1]):esc(who(a))+(f&&f.snip[1]?': '+marked(partsOf(a)[1],m[1],f.snip[1]):''))+'</span><span class="meta">'+[marked(hostName(a),m[2]),esc(niceDate(a.date))].filter(Boolean).join(' \u00b7 ')+(a.sent?' \u00b7 '+sentText(a):'')+'</span>'+
@@ -673,6 +685,10 @@ V.list=function(){
   else h+='<button data-do="searches">Searches</button>'+Object.keys(STAGES).map(function(k){var c=inStage(k).length;return c?'<button class="pass" data-do="stage" data-stage="'+k+'">'+STAGES[k].name+' ('+c+')</button>':'';}).join('')+(ui.tag&&list.length?'<button class="main" data-do="exporttag">Export all '+list.length+'</button>':'')+'<button class="'+(ui.tag&&list.length?'':'main')+'" data-do="check"'+(checking||!S.length?' disabled':'')+'>'+(checking?'Checking\u2026':'Check now')+'</button>';
   return h+'</div>';
 };
+function archiveButtons(){
+  var id=archiveId(),n=id===null?0:archived(id).length;if(!n)return '';
+  return '<div class="row arch"><button data-do="archivefile">Download all '+n+'</button><button class="danger" data-do="archivedelete">Delete archive</button></div>';
+}
 function finder(){
   return '<form class="finder" role="search"><div class="box"><input type="text" id="find" aria-label="Find in the list" placeholder="Find in the list" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="'+esc(ui.typed)+'"><button type="button" class="x" data-do="findclear" aria-label="Clear"'+(ui.typed||ui.find?'':' hidden')+'>\u00d7</button></div>'+
     '<button type="submit" aria-label="Find"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button><button type="button" data-do="findhelp" aria-label="How to find">?</button></form>';
@@ -833,6 +849,15 @@ var DO={
   export:function(){sendNote=null;go('export',{exp:visible().filter(function(a){return ticks.has(a.id);}).map(function(a){return a.id;}).concat(Array.from(ticks).filter(function(i){return A.has(i)&&!visible().some(function(a){return a.id===i;});}))});},
   exporttag:function(){sendNote=null;go('export',{exp:visible().map(function(a){return a.id;})});},
   send:sendEmail,savefile:saveFile,
+  archivefile:function(){
+    var l=archived(archiveId()),name=fileName().replace('oam-','oam-archive-');if(!l.length)return;
+    download(l,name);toast('Saved '+name+' to Downloads, with '+plural(l.length,'article')+'.');
+  },
+  archivedelete:async function(b){
+    var id=archiveId(),l=archived(id),two=l.filter(function(a){return a.searches.length>1;}).length;if(!l.length)return;
+    if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';toast('Deletes '+plural(l.length,'article')+' from this phone. The review numbers stay.'+(two?' '+two+' will also go from the archive of another search.':''));setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Delete archive';}},4000);return;}
+    var done=deleteArchive(l);ui.search=id;ui.show='all';ui.tag='';setFind('');render();await done;if(!storageBad)toast('Archive deleted: '+plural(l.length,'article')+'.');
+  },
   saveset:function(){if(!readSettings())return;sendNote=null;render();toast('Saved');},
   testlink:async function(){
     if(ui.busy||!readSettings())return;ui.busy=true;sendNote=null;render();

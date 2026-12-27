@@ -44,7 +44,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.2.0'","APP_VERSION='9.9.9'").replace("'v2.2.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.3.0'","APP_VERSION='9.9.9'").replace("'v2.3.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -327,6 +327,22 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   works.push(work(70,'Older',day(-3)));await o.evaluate(d=>{S[0].since=d;return check(false);},day(-5));await o.evaluate(()=>deleteArticle('W70'));ok((await nums()).startsWith('10,'),'earlier start date: older one counted');
   await o.evaluate(d=>{S[0].since=d;return dropBefore(S[0]);},day(0));ok((await nums()).startsWith('9,'),'later start date: taken out, though it was deleted');
   await c5.close();works=keep;}
+  // downloading and deleting an archive
+  {const c6=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,acceptDownloads:true,serviceWorkers:'block'});await c6.route('https://api.openalex.org/**',openalex);const o=await c6.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
+  const keep=works,calm=()=>o.waitForFunction(()=>!checking&&!ui.busy&&!resetting),nums=()=>o.evaluate(()=>JSON.stringify(reviewNumbers(S[0].id))),ids=()=>o.evaluate(()=>[...A.keys()].sort().join()),open=l=>o.selectOption('[data-set=search]',{label:l});works=[1,2,3,4,5,6].map(i=>work(80+i,'Kept '+i,day(0)));
+  await o.goto(URL0);await o.waitForSelector('main');await o.tap('[data-do=add]');await o.fill('#sname','One');await o.fill('#swords','principal');await o.tap('[data-do=savesearch]');await o.waitForSelector('.card');await calm();
+  ok(!await o.locator('.arch').count(),'no archive buttons in the list');await o.tap('[data-do=check]');await calm();
+  await o.evaluate(async()=>{await passArticle('W81');await markSent(['W81','W82','W83','W84'].map(i=>A.get(i)),'email');await setTag([A.get('W81')],'mine',true);render();});const was=await nums(),sent=await o.evaluate(()=>JSON.stringify(A.get('W81').sent));
+  await open('One (Archive)');await o.selectOption('[data-set=tag]','mine');ok(await o.locator('.card').count()===1&&/Download all 4/.test(await o.innerText('.arch')),'buttons cover the whole archive, not only the cards on show');if(SHOTS)await o.screenshot({path:SHOTS+'/24-archive-buttons.png'});ok(await o.evaluate(()=>document.querySelector('main').scrollWidth<=412),'no sideways scroll: archive buttons');
+  const [d]=await Promise.all([o.waitForEvent('download'),o.tap('[data-do=archivefile]')]),f=fs.readFileSync(await d.path()).toString('latin1');ok(/^oam-archive-.*\.enw$/.test(d.suggestedFilename())&&f.match(/^%0 /gm).length===4&&/%K mine/.test(f),'downloads all four');
+  ok((await ids()).split(',').length===6&&await o.evaluate(()=>JSON.stringify(A.get('W81').sent))===sent&&await nums()===was,'and changes nothing');
+  await o.tap('[data-do=archivedelete]');ok((await ids()).split(',').length===6&&/Deletes 4 articles/.test(await o.innerText('#toast')),'one tap only asks');if(SHOTS)await o.screenshot({path:SHOTS+'/25-archive-delete.png'});
+  await o.tap('[data-do=archivedelete]');await o.waitForFunction(()=>/Archive deleted/.test($('toast').innerText));ok(await ids()==='W85,W86'&&await o.locator('.card').count()===2,'second tap deletes the archive only, and shows the list');ok(await nums()===was,'review numbers unchanged');
+  ok(!/Archive/.test(await o.innerText('[data-set=search]')),'the archive leaves the menu');
+  await o.reload();await o.waitForSelector('.card');await calm();ok(await ids()==='W85,W86'&&await nums()===was,'after a reload and a check: still gone, numbers still there');
+  await o.evaluate(async()=>{await resetToPoint();render();});ok((await ids()).split(',').length===6,'Reset brings them back');
+  await o.evaluate(async()=>{await markSent([A.get('W85')],'file');S.push(Object.assign(copy(S[0]),{id:'two',name:'Two'}));A.get('W85').searches.push('two');render();});await open('One (Archive)');await o.tap('[data-do=archivedelete]');ok(/1 will also go from the archive of another search/.test(await o.innerText('#toast')),'says when another archive is affected');
+  await c6.close();works=keep;}
   // a phone that shows less of the page than it reports
   {const c3=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,serviceWorkers:'block'});await c3.route('https://api.openalex.org/**',openalex);const o=await c3.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
   await o.addInitScript(()=>{window.__h=840;Object.defineProperty(VisualViewport.prototype,'height',{get(){return window.__h;}});});
