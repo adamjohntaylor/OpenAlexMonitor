@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.4.0'","APP_VERSION='9.9.9'").replace("'v1.4.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.4.1'","APP_VERSION='9.9.9'").replace("'v1.4.1'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -154,7 +154,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   for(const [m,re] of [['spent',/allowance is used up.*renews at about/],['key',/does not recognise your API key/],['down',/could not be reached/]]){mode=m;await tap('check');await settled();ok(re.test(await T('main')),'OpenAlex trouble: '+m);if(m==='spent')await shot('9-spent');}
   mode='rate';rateHits=0;await tap('check');await settled();ok(/Nothing new/.test(await T('main'))&&rateHits===2,'rate limit: waits and retries');mode='';
   // editing keeps the date; long search is posted
-  const since=await p.evaluate(()=>{S[0].since='2026-01-05';putMeta('searches',S);return S[0].since;});await tap('searches');await shot('10-searches');await side('searches');await tap('edit');asked=[];
+  const since=await p.evaluate(()=>{S[0].since='2026-01-05';putMeta('searches',S);return S[0].since;});await tap('searches');await shot('10-searches');ok(await p.evaluate(()=>document.querySelector('main').firstElementChild.dataset.do==='add'&&document.querySelectorAll('[data-do=add]').length===1),'Add a search is at the top of Searches');await side('searches');await tap('edit');asked=[];
   await p.fill('#swords',Array.from({length:700},(_,i)=>'wellbeing'+i).join(' OR '));await tap('savesearch');await p.waitForSelector('.card');await settled();
   ok(await p.evaluate(()=>S.length===1&&S[0].since)===since,'editing keeps the set-up date');const lq=asked.filter(a=>!a.validate).pop();ok(lq.method==='POST'&&lq.p.per_page===100,'long search sent as a post');ok(asked.every(a=>a.url.length<8190||a.validate),'no search address over the limit');
   // many pages, and a check that stops half way

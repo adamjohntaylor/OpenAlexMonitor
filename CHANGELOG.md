@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 1.4.1**: Add a search is now at the top of the Searches page.
 - **Version 1.4.0**: Articles that have been emailed or saved to a file leave the list and collect in an archive for their search, named "Name (Archive)" in the search menu.
 - **Version 1.3.4**: The bar of buttons at the bottom of the list (Check now, Tag, Export) no longer falls off the screen on the phone.
 - **Version 1.3.3**: The message shown after a reset can be swiped left to remove it.

@@ -20,7 +20,7 @@ button,input,textarea,select{font:inherit;color:inherit}
 button{min-height:48px;padding:8px 14px;border:1.5px solid var(--navy);border-radius:12px;background:#fff;color:var(--navy);font-weight:600;touch-action:manipulation;cursor:pointer}
 button:active{filter:brightness(.92)}button:disabled{opacity:.45}
 button.main{background:var(--navy);color:#fff}button.danger{border-color:var(--bad);color:var(--bad)}
-button.wide{display:block;width:100%;margin-top:12px}
+button.wide{display:block;width:100%;margin-top:12px}button.wide.first{margin:0 0 14px}
 :focus-visible{outline:3px solid #e08a2c;outline-offset:2px}
 .bar{flex:none;display:flex;align-items:center;gap:8px;min-height:58px;padding:5px 8px 5px 14px;background:var(--navy);color:#fff}
 .bar h1{flex:1;min-width:0;margin:0;font-size:1.12rem;line-height:1.25}
@@ -82,7 +82,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1.4.0';
+var APP_VERSION='1.4.1';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -463,8 +463,8 @@ V.tagticked=function(){
   return header('Tag '+plural(l.length,'article'))+'<main class="pad"><p class="hint">A filled tag is on every ticked article. Tap to add it to all of them, or to take it off.</p>'+tagPicker(function(t){return l.every(function(a){return a.tags.indexOf(t)>=0;});})+'</main>';
 };
 V.searches=function(){
-  return header('Searches')+'<main class="pad">'+S.map(function(s){var n=0,k=0;A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.sent)k++;else n++;});
-    return '<div class="item"><b>'+esc(s.name)+'</b><div class="q">'+esc(s.words)+'</div><p class="hint">Since '+esc(niceDate(s.since))+' \u00b7 '+plural(n,'article')+(k?' and '+k+' in the archive':'')+' \u00b7 '+(s.lang==='en'?'English':'Any language')+'</p><div class="row"><button data-do="edit" data-id="'+esc(s.id)+'">Edit</button><button class="danger" data-do="delete" data-id="'+esc(s.id)+'">Delete</button></div></div>';}).join('')+'<button class="main wide" data-do="add">Add a search</button></main>';
+  return header('Searches')+'<main class="pad"><button class="main wide first" data-do="add">Add a search</button>'+S.map(function(s){var n=0,k=0;A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.sent)k++;else n++;});
+    return '<div class="item"><b>'+esc(s.name)+'</b><div class="q">'+esc(s.words)+'</div><p class="hint">Since '+esc(niceDate(s.since))+' \u00b7 '+plural(n,'article')+(k?' and '+k+' in the archive':'')+' \u00b7 '+(s.lang==='en'?'English':'Any language')+'</p><div class="row"><button data-do="edit" data-id="'+esc(s.id)+'">Edit</button><button class="danger" data-do="delete" data-id="'+esc(s.id)+'">Delete</button></div></div>';}).join('')+'</main>';
 };
 V.edit=function(){
   var d=ui.draft;return header(d.id?'Edit search':'New search')+'<main class="pad">'+(ui.err?msg({bad:true,text:ui.err}):'')+
