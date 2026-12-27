@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.4.1'","APP_VERSION='9.9.9'").replace("'v1.4.1'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.5.0'","APP_VERSION='9.9.9'").replace("'v1.5.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -93,7 +93,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await p.reload();await p.waitForSelector('.card');await settled();ok(!(await has('W6'))&&(await titles()).length===4,'nor after a reload');
   await p.evaluate(()=>putArticles([{id:'W6'}]));ok(!(await onPhone()).ids.includes('W6'),'a late save cannot bring it back');
   works.push(work(7,'Another late arrival',day(0)));await tap('check');await settled();ok(await has('W7'),'other new articles still arrive');
-  await swipe('W7',-260,0,'touchEnd',null,150);await tap('searches');await p.waitForTimeout(300);ok(await p.evaluate(()=>ui.view)==='searches'&&!(await has('W7')),'a tap straight after a swipe works');await p.goBack();
+  await swipe('W7',-260,0,'touchEnd',null,150);await tap('searches');await tap('expandall');await p.waitForTimeout(300);ok(await p.evaluate(()=>ui.view)==='searches'&&!(await has('W7')),'a tap straight after a swipe works');await p.goBack();
   works.push(work(8,'One more arrival',day(0)));await tap('check');await settled();
   // undo
   works.push(work(10,'Undo A',day(0)),work(11,'Undo B',day(0)),work(12,'Undo C',day(0)),work(13,'Undo D',day(0)));await tap('check');await settled();
@@ -110,7 +110,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await tap('undo');await tap('undo');ok(await has('W12')&&await has('W11')&&await p.evaluate(()=>!A.get('W12').seen),'three undone, still NEW if it was');ok(await undos()===0&&!(await has('W10')),'the fourth cannot be undone; button gone');
   await tap('check');await settled();ph=await onPhone();ok(/Nothing new/.test(await T('main'))&&!ph.ids.includes('W10')&&['W11','W12','W13'].every(i=>ph.ids.includes(i))&&ph.gone.join()==='W6,W7,W10','next check changes none of that');
   await swipe('W11',-260);await p.evaluate(()=>{A.get('W12').searches=['other'];});await swipe('W12',-260);await swipe('W13',-260);
-  await p.evaluate(()=>{const real=S[0];S.push({id:'other',name:'Other',words:'x',lang:'en',types:['article'],since:real.since});});await tap('searches');await tap('delete','[data-id=other]');await tap('delete','[data-id=other]');await p.goBack();await p.waitForSelector('.card');
+  await p.evaluate(()=>{const real=S[0];S.push({id:'other',name:'Other',words:'x',lang:'en',types:['article'],since:real.since});});await tap('searches');await tap('expandall');await tap('delete','[data-id=other]');await tap('delete','[data-id=other]');await p.goBack();await p.waitForSelector('.card');
   ok(await p.evaluate(()=>UNDO.map(a=>a.id).join())==='W11,W13','deleting a search clears its articles from undo');
   await p.evaluate(()=>{UNDO=[];return putMeta('undo',UNDO);});await p.evaluate(()=>render());works=works.filter(w=>!/Undo/.test(w.display_name));
   // tag several, export
@@ -140,7 +140,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await p.selectOption('[data-set=tag]','to read');ok(/to read \(4\)/.test(await T('[data-set=tag]'))&&(await titles()).length===4,'tags work in the archive');await p.selectOption('[data-set=tag]','');
   await p.selectOption('[data-set=search]','');ok(!/to read/.test(await T('[data-set=tag]')),'list\'s tag menu ignores the archive');
   await tap('check');await settled();ok((await titles()).length===1,'archived articles do not come back at a check');
-  await tap('searches');ok(/1 article and 4 in the archive/.test(await T('main')),'Searches page counts both');await p.goBack();await p.waitForSelector('.card');
+  await tap('searches');await tap('expandall');ok(/1 article and 4 in the archive/.test(await T('main')),'Searches page counts both');await p.goBack();await p.waitForSelector('.card');
   await p.check('[data-tick=W8]');await tap('export');const [dl]=await Promise.all([p.waitForEvent('download'),tap('savefile')]);ok(/^oam-.*\.enw$/.test(dl.suggestedFilename())&&fs.readFileSync(await dl.path()).toString().startsWith('%0 '),'Save file');await p.waitForSelector('.msg.good');ok(/The article is now in the archive/.test(await T('main')),'says where it went');await tap('back');
   ok(/no articles left here/.test(await T('main'))&&await p.isEnabled('[data-do=check]'),'saved to a file: archived too, list empty');
   await p.reload();await p.waitForSelector('[data-set=search]');await settled();await p.selectOption('[data-set=search]',{label:AR});ok((await titles()).length===5,'archive grows, and survives a reload');
@@ -154,13 +154,13 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   for(const [m,re] of [['spent',/allowance is used up.*renews at about/],['key',/does not recognise your API key/],['down',/could not be reached/]]){mode=m;await tap('check');await settled();ok(re.test(await T('main')),'OpenAlex trouble: '+m);if(m==='spent')await shot('9-spent');}
   mode='rate';rateHits=0;await tap('check');await settled();ok(/Nothing new/.test(await T('main'))&&rateHits===2,'rate limit: waits and retries');mode='';
   // editing keeps the date; long search is posted
-  const since=await p.evaluate(()=>{S[0].since='2026-01-05';putMeta('searches',S);return S[0].since;});await tap('searches');await shot('10-searches');ok(await p.evaluate(()=>document.querySelector('main').firstElementChild.dataset.do==='add'&&document.querySelectorAll('[data-do=add]').length===1),'Add a search is at the top of Searches');await side('searches');await tap('edit');asked=[];
+  const since=await p.evaluate(()=>{S[0].since='2026-01-05';putMeta('searches',S);return S[0].since;});await tap('searches');await tap('expandall');await shot('10-searches');ok(await p.evaluate(()=>document.querySelector('main').firstElementChild.dataset.do==='add'&&document.querySelectorAll('[data-do=add]').length===1),'Add a search is at the top of Searches');await side('searches');await tap('edit');asked=[];
   await p.fill('#swords',Array.from({length:700},(_,i)=>'wellbeing'+i).join(' OR '));await tap('savesearch');await p.waitForSelector('.card');await settled();
   ok(await p.evaluate(()=>S.length===1&&S[0].since)===since,'editing keeps the set-up date');const lq=asked.filter(a=>!a.validate).pop();ok(lq.method==='POST'&&lq.p.per_page===100,'long search sent as a post');ok(asked.every(a=>a.url.length<8190||a.validate),'no search address over the limit');
   // many pages, and a check that stops half way
   await p.evaluate(()=>{S[0].words='principal';});big=250;mode='breaks';await tap('check');await settled();ok(/did not finish.*200 new/.test(await T('main')),'stopped half way: keeps what came');mode='';await tap('check');await settled();ok(await p.evaluate(()=>[...A.values()].filter(a=>/^Bulk/.test(a.title)).length)===250,'next check picks up the rest');ok(await cards()===80&&await count()===await p.evaluate(()=>visible().length)+' articles.','counter includes cards behind Show more');await tap('more');ok((await titles()).length===160,'long list opens in parts');big=0;
   // deleting
-  await tap('searches');await tap('delete');ok(await p.evaluate(()=>S.length)===1,'one tap does not delete');await tap('delete');ok(await p.evaluate(()=>S.length===0&&A.size===5&&[...A.values()].every(a=>a.tags.length)),'deleting keeps tagged articles');await p.goBack();
+  await tap('searches');await tap('expandall');await tap('delete');ok(await p.evaluate(()=>S.length)===1,'one tap does not delete');await tap('delete');ok(await p.evaluate(()=>S.length===0&&A.size===5&&[...A.values()].every(a=>a.tags.length)),'deleting keeps tagged articles');await p.goBack();
   await c.setOffline(true);await swipe('W2',-260);await c.setOffline(false);ok(!(await has('W2'))&&(await onPhone()).gone.join()==='W6,W7,W10,W11,W12,W13,W2','a tagged article can be swiped away, offline too');
   // reset, in its own window
   {const keep=works;works=[work(21,'One',day(0)),work(22,'Two',day(0))];
@@ -188,13 +188,20 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   // a failed Check now leaves the point alone
   await act();mode='down';await tp('check');await calm();mode='';await reset();ok(await look()===at4,'a Check now that failed does not move the point');
   // searches
-  await tp('searches');await tp('delete');await tp('delete');await o.goBack();ok(await o.evaluate(()=>!S.length),'search deleted');await o.evaluate(()=>render());await reset();ok(await look()===at4,'reset brings back a deleted search and its articles');
-  await tp('searches');await add('Second','leader');await reset();ok(await o.evaluate(()=>S.map(s=>s.name).join())==='First,Second','a new search is not lost');
+  await tp('searches');await tp('expandall');await tp('delete');await tp('delete');await o.goBack();ok(await o.evaluate(()=>!S.length),'search deleted');await o.evaluate(()=>render());await reset();ok(await look()===at4,'reset brings back a deleted search and its articles');
+  await tp('searches');await tp('expandall');await add('Second','leader');await reset();ok(await o.evaluate(()=>S.map(s=>s.name).join())==='First,Second','a new search is not lost');
   await tp('check');await calm();ok(/Nothing new/.test(await T2())&&await o.evaluate(()=>A.size===3),'and checking again works');
   // the archive, a reset and a deleted search
   await o.evaluate(async()=>{await markSent([A.get('W21')],'file');render();});ok(await o.locator('.card').count()===2,'one archived');await reset();ok(await o.locator('.card').count()===3,'reset brings it back to the list');
-  await o.evaluate(async()=>{await setTag([A.get('W21')],'early',false);await markSent([A.get('W21')],'file');});await tp('searches');for(let i=0;i<2;i++){const d=o.locator('[data-do=delete]').first();await d.tap();await d.tap();}await o.goBack();
+  await o.evaluate(async()=>{await setTag([A.get('W21')],'early',false);await markSent([A.get('W21')],'file');});await tp('searches');await tp('expandall');for(let i=0;i<2;i++){const d=o.locator('[data-do=delete]').first();await d.tap();await d.tap();}await o.goBack();
   await o.waitForSelector('[data-set=search]');await o.selectOption('[data-set=search]',{label:'Deleted searches (Archive)'});ok(await o.locator('.card').count()===1&&await o.evaluate(()=>A.size===1),'deleting a search keeps its archive');await reset();ok(await o.evaluate(()=>S.length===2&&A.size===3),'and a reset restores the search');
+  // collapsing, with two searches
+  await tp('searches');const opened=()=>o.locator('.item .q').count(),pic=async n=>{if(SHOTS)await o.screenshot({path:SHOTS+'/'+n+'.png'});};await pic('15-collapsed');
+  ok(await o.locator('.item').count()===2&&await opened()===0&&!await o.locator('[data-do=edit]').count(),'searches start collapsed');ok((await o.innerText('.links')).replace(/\s+/g,' ')==='Collapse all | Expand all','links under Add a search');
+  await o.locator('.fold').nth(1).tap();ok(await opened()===1&&await o.locator('.item').nth(1).locator('.q').count()===1,'tapping a name opens that one');await pic('16-one-open');
+  await tp('expandall');ok(await opened()===2,'Expand all');await o.locator('.fold').first().tap();ok(await opened()===1,'tapping again closes it');await tp('collapseall');ok(await opened()===0,'Collapse all');
+  await tp('expandall');await o.locator('[data-do=edit]').first().tap();await o.goBack();await o.waitForSelector('.links');ok(await opened()===2,'coming back from Edit keeps them open');
+  await o.goBack();await o.waitForSelector('[data-set=search]');await tp('searches');ok(await opened()===0,'collapsed again next time');await o.goBack();await o.waitForSelector('.card');
   // update from 1.2.0
   await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('point');s.put('2026-12-27','day');s.put({articles:[]},'dayStart');}));const was=await look();await o.reload();await o.waitForSelector('.card');await calm();
   ok(await look()===was&&await o.evaluate(async()=>{const k=await tx('meta','readonly',s=>s.getAllKeys());return k.includes('point')&&!k.includes('day')&&!k.includes('dayStart');}),'update from 1.2.0 loses nothing');

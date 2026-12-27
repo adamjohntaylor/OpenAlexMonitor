@@ -69,6 +69,10 @@ textarea{min-height:130px;resize:vertical}
 .row{display:flex;gap:8px}.row>input{flex:1;min-width:0}
 .q{font-family:ui-monospace,"Roboto Mono",monospace;font-size:.88rem;overflow-wrap:anywhere}
 .item{padding:12px 14px;margin-bottom:10px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.links{display:flex;align-items:center;justify-content:center;gap:4px;margin:-6px 0 8px;color:var(--mut)}
+.links button{border:0;background:none;padding:8px 10px;color:var(--navy2);text-decoration:underline;font-weight:500}
+.item .fold{display:flex;align-items:center;gap:10px;width:calc(100% + 28px);margin:-12px -14px;padding:12px 14px;border:0;background:none;color:var(--ink);text-align:left;overflow-wrap:anywhere}
+.fold span{flex:1;min-width:0}.fold svg{flex:none;color:var(--mut)}.fold[aria-expanded=true] svg{transform:rotate(180deg)}
 .item .row{margin-top:10px}.item .row button{flex:1}
 ul.plain{margin:6px 0 0;padding-left:20px}ul.plain li{margin-bottom:4px;overflow-wrap:anywhere}
 a{color:var(--navy2)}
@@ -82,7 +86,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1.4.1';
+var APP_VERSION='1.5.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -392,7 +396,7 @@ async function saveFile(){
 function markSent(list,how){var at=new Date().toISOString();list.forEach(function(a){a.sent={at:at,how:how};a.seen=true;});return putArticles(list);}
 
 /* ---------- screens ---------- */
-var ui={view:'list',id:null,search:'',show:'all',tag:'',limit:80,exp:[],draft:null,err:'',busy:false},ticks=new Set(),stack=[];
+var ui={view:'list',id:null,search:'',show:'all',tag:'',limit:80,exp:[],draft:null,err:'',busy:false,open:new Set()},ticks=new Set(),stack=[];
 function go(view,more){var m=document.querySelector('main');stack.push({view:ui.view,id:ui.id,y:m?m.scrollTop:0});history.pushState({n:stack.length},'');Object.assign(ui,{view:view,err:''},more);render();var n=document.querySelector('main');if(n)n.scrollTop=0;}
 function back(){if(stack.length)history.back();}
 window.addEventListener('popstate',function(){if(!stack.length)return;var p=stack.pop();ui.view=p.view;ui.id=p.id;ui.err='';ui.draft=null;sendNote=null;render();var m=document.querySelector('main');if(m)m.scrollTop=p.y;});
@@ -463,8 +467,11 @@ V.tagticked=function(){
   return header('Tag '+plural(l.length,'article'))+'<main class="pad"><p class="hint">A filled tag is on every ticked article. Tap to add it to all of them, or to take it off.</p>'+tagPicker(function(t){return l.every(function(a){return a.tags.indexOf(t)>=0;});})+'</main>';
 };
 V.searches=function(){
-  return header('Searches')+'<main class="pad"><button class="main wide first" data-do="add">Add a search</button>'+S.map(function(s){var n=0,k=0;A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.sent)k++;else n++;});
-    return '<div class="item"><b>'+esc(s.name)+'</b><div class="q">'+esc(s.words)+'</div><p class="hint">Since '+esc(niceDate(s.since))+' \u00b7 '+plural(n,'article')+(k?' and '+k+' in the archive':'')+' \u00b7 '+(s.lang==='en'?'English':'Any language')+'</p><div class="row"><button data-do="edit" data-id="'+esc(s.id)+'">Edit</button><button class="danger" data-do="delete" data-id="'+esc(s.id)+'">Delete</button></div></div>';}).join('')+'</main>';
+  return header('Searches')+'<main class="pad"><button class="main wide first" data-do="add">Add a search</button>'+(S.length?'<div class="links"><button data-do="collapseall">Collapse all</button>|<button data-do="expandall">Expand all</button></div>':'')+S.map(function(s){
+    var open=ui.open.has(s.id),top='<div class="item"><button class="fold" data-do="fold" data-id="'+esc(s.id)+'" aria-expanded="'+open+'"><span>'+esc(s.name)+'</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>';
+    if(!open)return top+'</div>';
+    var n=0,k=0;A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.sent)k++;else n++;});
+    return top+'<div class="q">'+esc(s.words)+'</div><p class="hint">Since '+esc(niceDate(s.since))+' \u00b7 '+plural(n,'article')+(k?' and '+k+' in the archive':'')+' \u00b7 '+(s.lang==='en'?'English':'Any language')+'</p><div class="row"><button data-do="edit" data-id="'+esc(s.id)+'">Edit</button><button class="danger" data-do="delete" data-id="'+esc(s.id)+'">Delete</button></div></div>';}).join('')+'</main>';
 };
 V.edit=function(){
   var d=ui.draft;return header(d.id?'Edit search':'New search')+'<main class="pad">'+(ui.err?msg({bad:true,text:ui.err}):'')+
@@ -520,7 +527,10 @@ var DO={
   back:back,
   check:function(){check(false,true);},
   settings:function(){sendNote=null;go('settings');},
-  searches:function(){go('searches');},
+  searches:function(){ui.open.clear();go('searches');},   // every search starts collapsed
+  fold:function(b){var i=b.dataset.id;if(!ui.open.delete(i))ui.open.add(i);render();},
+  collapseall:function(){ui.open.clear();render();},
+  expandall:function(){S.forEach(function(s){ui.open.add(s.id);});render();},
   more:function(){ui.limit+=80;render();},
   undo:function(){undoDelete();render();},
   reset:async function(b){
