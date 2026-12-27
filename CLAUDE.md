@@ -4,7 +4,7 @@ A web app, installed from GitHub Pages, that shows new OpenAlex articles matchin
 
 ## Files
 - `index.html`: the whole app (styles, storage, OpenAlex, export, screens). `APP_VERSION` is near the top of the script.
-- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (for example `'v1.3.4'` and `'1.3.4'`). It ignores other sites, so OpenAlex and Google requests are never cached.
+- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (for example `'v1.4.0'` and `'1.4.0'`). It ignores other sites, so OpenAlex and Google requests are never cached.
 - `apps-script/Code.gs`, `apps-script/SETUP.md`: the email script the user runs in his Google account. `SCRIPT_VERSION` there and in `index.html` must match. Raise both only when he must paste new code, and tell him so.
 - `tests/test.js`: `node tests/test.js [screenshot folder]`. Real Chrome at 412 x 915, made-up replies. Runs the real `Code.gs` with stand-ins for Google's services.
 
@@ -16,6 +16,7 @@ A web app, installed from GitHub Pages, that shows new OpenAlex articles matchin
 - **Always ask for everything since set-up**, and compare IDs, so late arrivals are caught. `keep()` refreshes an article's details but never its `tags`, `seen` or `sent`.
 - **Deleted stays deleted.** Swiping a card left removes the article and adds its ID to `deleted` (`GONE` in the code), in one transaction. `keep()` and `putArticles()` skip those IDs, or the next check would bring the article back as new. The last three deleted articles are kept whole in `undo`; the undo button restores the newest with its tags and read state, and takes its ID out of `deleted`.
 - **Reset goes back to the last tap on Check now**, not to an automatic check. `POINT` (stored as `point`) is a copy of the articles, `deleted`, `undo` and searches, made by `makePoint()` at the tap and kept once OpenAlex answers. `addToPoint()` adds later finds, untouched, and saving a search adds it too, so `resetToPoint()` loses neither. Settings, the last check time and `pendingSend` are not reset. Any new kind of saved decision must be covered by it.
+- **Archive.** An article with `sent` set is archived. There is no separate store: `inScope()` keeps it out of the list, the counts and the tag menu, and shows it under "Name (Archive)". Deleting a search keeps its archived articles, under "Deleted searches (Archive)". Reset clears later `sent` marks, so those articles return to the list.
 - **The bottom bar must stay on screen.** On the user's phone the page can be taller than the part on show, so `fitApp()` sizes the app to `visualViewport`, as Bay13 does. Desktop Chrome does not show the fault, so do not go back to `100dvh` alone.
 - **"Sent" only when the script confirms it.** An unsent batch keeps its request id (`pendingSend`), and the script refuses to email the same id twice within six hours.
 

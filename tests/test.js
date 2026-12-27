@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.4'","APP_VERSION='9.9.9'").replace("'v1.3.4'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.4.0'","APP_VERSION='9.9.9'").replace("'v1.4.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -132,8 +132,20 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   ok(at.bytes.includes(Buffer.from([0x5a,0x6f,0xeb]))&&!/[\xae\xaf]/.test(txt)&&/%P 101\x96119/.test(txt),'Windows-1252 letters, en dash, no Nota Bene code marks');
   ok(/%A van der Berg, Pieter/.test(txt)&&/%A Chen, Wei/.test(txt)&&/%A Smith, John Q\./.test(txt),'names turned round');
   ok(/%0 Book Section[\s\S]*?%B Leading with Hope\r\n/.test(txt)&&!/%B Studies in Tests/.test(txt),'book title, never the series');ok(/%K to read/.test(txt)&&/%R 10\.1234\/test\.2\r\n/.test(txt),'tags as keywords, bare DOI');
-  await tap('back');ok((await p.$$('.sent')).length===4,'marked as sent');
-  await p.check('[data-tick=W8]');await tap('export');const [dl]=await Promise.all([p.waitForEvent('download'),tap('savefile')]);ok(/^oam-.*\.enw$/.test(dl.suggestedFilename())&&fs.readFileSync(await dl.path()).toString().startsWith('%0 '),'Save file');await tap('back');
+  await tap('back');
+  const menu=()=>p.$$eval('[data-set=search] option',e=>e.map(x=>x.innerText)),AR='School leaders and wellbeing (Archive)';
+  await p.waitForSelector('[data-set=search]');ok((await titles()).length===1&&await count()==='Nothing new. 1 article.','emailed articles leave the list');ok((await menu()).join('|')==='All searches|School leaders and wellbeing|'+AR,'archive listed under its search');
+  await p.selectOption('[data-set=search]',{label:'School leaders and wellbeing'});ok((await titles()).length===1,'and leave the search\'s own list');
+  await p.selectOption('[data-set=search]',{label:AR});ok((await p.$$('.sent')).length===4&&await count()==='Nothing new. 4 articles in '+AR+'.','archive holds them, marked as sent');await shot('14-archive');await side('archive');
+  await p.selectOption('[data-set=tag]','to read');ok(/to read \(4\)/.test(await T('[data-set=tag]'))&&(await titles()).length===4,'tags work in the archive');await p.selectOption('[data-set=tag]','');
+  await p.selectOption('[data-set=search]','');ok(!/to read/.test(await T('[data-set=tag]')),'list\'s tag menu ignores the archive');
+  await tap('check');await settled();ok((await titles()).length===1,'archived articles do not come back at a check');
+  await tap('searches');ok(/1 article and 4 in the archive/.test(await T('main')),'Searches page counts both');await p.goBack();await p.waitForSelector('.card');
+  await p.check('[data-tick=W8]');await tap('export');const [dl]=await Promise.all([p.waitForEvent('download'),tap('savefile')]);ok(/^oam-.*\.enw$/.test(dl.suggestedFilename())&&fs.readFileSync(await dl.path()).toString().startsWith('%0 '),'Save file');await p.waitForSelector('.msg.good');ok(/The article is now in the archive/.test(await T('main')),'says where it went');await tap('back');
+  ok(/no articles left here/.test(await T('main'))&&await p.isEnabled('[data-do=check]'),'saved to a file: archived too, list empty');
+  await p.reload();await p.waitForSelector('[data-set=search]');await settled();await p.selectOption('[data-set=search]',{label:AR});ok((await titles()).length===5,'archive grows, and survives a reload');
+  await swipe('W8',-260);ok((await titles()).length===4,'can be deleted from the archive');await tap('undo');ok((await titles()).length===5,'and put back');
+  await p.evaluate(()=>{A.forEach(a=>{a.sent=null;});ui.search='';render();return putArticles([...A.values()]);});   // back in the list for the rest of the tests
   // key is sent, reload, offline
   asked=[];await tap('check');await settled();ok(/api_key=test-key/.test(asked[0].url),'API key sent in the address');
   await p.waitForFunction(()=>navigator.serviceWorker.controller);await c.setOffline(true);await p.reload();await p.waitForSelector('.card');ok((await titles()).length===5&&(await p.$$('.card .tag')).length>4,'offline after a reload: articles and tags there');
@@ -179,6 +191,10 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await tp('searches');await tp('delete');await tp('delete');await o.goBack();ok(await o.evaluate(()=>!S.length),'search deleted');await o.evaluate(()=>render());await reset();ok(await look()===at4,'reset brings back a deleted search and its articles');
   await tp('searches');await add('Second','leader');await reset();ok(await o.evaluate(()=>S.map(s=>s.name).join())==='First,Second','a new search is not lost');
   await tp('check');await calm();ok(/Nothing new/.test(await T2())&&await o.evaluate(()=>A.size===3),'and checking again works');
+  // the archive, a reset and a deleted search
+  await o.evaluate(async()=>{await markSent([A.get('W21')],'file');render();});ok(await o.locator('.card').count()===2,'one archived');await reset();ok(await o.locator('.card').count()===3,'reset brings it back to the list');
+  await o.evaluate(async()=>{await setTag([A.get('W21')],'early',false);await markSent([A.get('W21')],'file');});await tp('searches');for(let i=0;i<2;i++){const d=o.locator('[data-do=delete]').first();await d.tap();await d.tap();}await o.goBack();
+  await o.waitForSelector('[data-set=search]');await o.selectOption('[data-set=search]',{label:'Deleted searches (Archive)'});ok(await o.locator('.card').count()===1&&await o.evaluate(()=>A.size===1),'deleting a search keeps its archive');await reset();ok(await o.evaluate(()=>S.length===2&&A.size===3),'and a reset restores the search');
   // update from 1.2.0
   await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('point');s.put('2026-12-27','day');s.put({articles:[]},'dayStart');}));const was=await look();await o.reload();await o.waitForSelector('.card');await calm();
   ok(await look()===was&&await o.evaluate(async()=>{const k=await tx('meta','readonly',s=>s.getAllKeys());return k.includes('point')&&!k.includes('day')&&!k.includes('dayStart');}),'update from 1.2.0 loses nothing');

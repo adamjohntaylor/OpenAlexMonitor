@@ -82,7 +82,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1.3.4';
+var APP_VERSION='1.4.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -378,7 +378,7 @@ async function sendEmail(){
   try{
     var r=await callScript({action:'send',id:PENDING.id,filename:PENDING.name,data:data,count:list.length});
     await markSent(list,'email');
-    sendNote={good:true,text:(r.repeat?'Already sent the first time you tapped, so it was not sent again: ':'Sent: ')+PENDING.name+', '+plural(list.length,'article')+'.'};
+    sendNote={good:true,text:(r.repeat?'Already sent the first time you tapped, so it was not sent again: ':'Sent: ')+PENDING.name+', '+plural(list.length,'article')+'. Now in the archive.'};
     PENDING=null;await putMeta('pendingSend',null);ticks.clear();
   }catch(e){sendNote={bad:true,text:e instanceof Trouble?e.text:'Something went wrong: '+e.message};}
   sending=false;render();
@@ -387,7 +387,7 @@ async function saveFile(){
   var list=exportList();if(!list.length)return;
   var name=fileName(),u=URL.createObjectURL(new Blob([buildFile(list).bytes],{type:'application/octet-stream'})),a=document.createElement('a');
   a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u);},60000);
-  await markSent(list,'file');ticks.clear();sendNote={good:true,text:'Saved '+name+' to this phone\u2019s Downloads. You can attach it to an email in Gmail.'};render();
+  await markSent(list,'file');ticks.clear();sendNote={good:true,text:'Saved '+name+' to this phone\u2019s Downloads. You can attach it to an email in Gmail. '+(list.length===1?'The article is':'The articles are')+' now in the archive.'};render();
 }
 function markSent(list,how){var at=new Date().toISOString();list.forEach(function(a){a.sent={at:at,how:how};a.seen=true;});return putArticles(list);}
 
@@ -396,19 +396,30 @@ var ui={view:'list',id:null,search:'',show:'all',tag:'',limit:80,exp:[],draft:nu
 function go(view,more){var m=document.querySelector('main');stack.push({view:ui.view,id:ui.id,y:m?m.scrollTop:0});history.pushState({n:stack.length},'');Object.assign(ui,{view:view,err:''},more);render();var n=document.querySelector('main');if(n)n.scrollTop=0;}
 function back(){if(stack.length)history.back();}
 window.addEventListener('popstate',function(){if(!stack.length)return;var p=stack.pop();ui.view=p.view;ui.id=p.id;ui.err='';ui.draft=null;sendNote=null;render();var m=document.querySelector('main');if(m)m.scrollTop=p.y;});
-function allTags(){var c={};A.forEach(function(a){a.tags.forEach(function(t){c[t]=(c[t]||0)+1;});});return Object.keys(c).sort(function(x,y){return x.localeCompare(y);}).map(function(t){return [t,c[t]];});}
+// An article that has been emailed or saved to a file is archived: it leaves the list and shows only under
+// "Name (Archive)" in the search menu. ui.search is '' for all searches, a search's id, or 'archive:' and an id.
+function inArchive(a,id){return !!a.sent&&(id?a.searches.indexOf(id)>=0:!a.searches.length);}   // no id: its search was deleted
+function archiveId(){return /^archive:/.test(ui.search)?ui.search.slice(8):null;}
+function inScope(a){var id=archiveId();return id!==null?inArchive(a,id):!a.sent&&(!ui.search||a.searches.indexOf(ui.search)>=0);}
+function archiveName(id){var s=S.find(function(x){return x.id===id;});return (s?s.name:'Deleted searches')+' (Archive)';}
+function searchMenu(){
+  var h=opt('','All searches',ui.search),archive=function(id){var v='archive:'+id;return v===ui.search||Array.from(A.values()).some(function(a){return inArchive(a,id);})?opt(v,archiveName(id),ui.search):'';};
+  S.forEach(function(s){h+=opt(s.id,s.name,ui.search)+archive(s.id);});return h+archive('');
+}
+function tagMenu(){var t=allTags(inScope);if(ui.tag&&!t.some(function(x){return x[0]===ui.tag;}))t.push([ui.tag,0]);return opt('','Any tag',ui.tag)+t.map(function(x){return opt(x[0],x[0]+' ('+x[1]+')',ui.tag);}).join('');}
+function allTags(only){var c={};A.forEach(function(a){if(only&&!only(a))return;a.tags.forEach(function(t){c[t]=(c[t]||0)+1;});});return Object.keys(c).sort(function(x,y){return x.localeCompare(y);}).map(function(t){return [t,c[t]];});}
 function visible(){
-  var out=[];A.forEach(function(a){if((!ui.search||a.searches.indexOf(ui.search)>=0)&&(ui.show!=='new'||!a.seen)&&(!ui.tag||a.tags.indexOf(ui.tag)>=0))out.push(a);});
+  var out=[];A.forEach(function(a){if(inScope(a)&&(ui.show!=='new'||!a.seen)&&(!ui.tag||a.tags.indexOf(ui.tag)>=0))out.push(a);});
   return out.sort(function(x,y){return y.date<x.date?-1:y.date>x.date?1:y.found<x.found?-1:y.found>x.found?1:0;});
 }
 function exportList(){return ui.exp.map(function(i){return A.get(i);}).filter(Boolean);}
-function countNew(){var n=0;A.forEach(function(a){if(!a.seen)n++;});return n;}
+function countNew(){var n=0;A.forEach(function(a){if(!a.seen&&!a.sent)n++;});return n;}
 function who(a){var n=a.authors.map(function(x){return x.n;});return n.length?(n.length>3?n.slice(0,2).join(', ')+' and '+(n.length-2)+' others':n.join(', ')):'No author given';}
 function sentText(a){return a.sent?'<span class="sent">'+(a.sent.how==='email'?'Sent':'Saved to file')+' '+esc(niceTime(a.sent.at).split(',')[0])+'</span>':'';}
 // Above the cards: how many there are now, with the current filters. Worked out each time, so it follows every change.
 function countLine(n,count){
   if(!count)return msg(n);
-  var total=plural(count,'article')+'.';return n&&n.plain?msg({text:n.text+' '+total}):msg(n)+msg({text:total});
+  var id=archiveId(),total=plural(count,'article')+(id===null?'':' in '+archiveName(id))+'.';return n&&n.plain?msg({text:n.text+' '+total}):msg(n)+msg({text:total});
 }
 function msg(n){if(!n)return '';var box='<div class="msg'+(n.bad?' bad':n.good?' good':'')+'" role="status"'+(n.swipe?' data-card="note"':'')+'>'+esc(n.text)+'</div>';return n.swipe?'<div class="swipe note">'+box+'</div>':box;}
 function header(title,sub,right){return '<div class="bar">'+(ui.view==='list'?'':'<button class="back" data-do="back" aria-label="Back">\u2190</button>')+'<h1>'+esc(title)+(sub?'<small>'+esc(sub)+'</small>':'')+'</h1>'+(right||'')+'</div>';}
@@ -418,14 +429,14 @@ var V={};
 V.list=function(){
   var list=visible(),n=countNew(),h=header('Open Alex Monitor',checking?'Checking OpenAlex\u2026':LAST?'Checked '+niceTime(LAST):'Not checked yet',(UNDO.length?'<button class="undo" data-do="undo" aria-label="Undo delete"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4 3.5 8.5 8 13M4 8.5h10a5.5 5.5 0 0 1 0 11H8"/></svg></button>':'')+'<button data-do="settings">Settings</button>');
   if(!S.length&&!A.size)return h+'<main>'+warnings()+'<div class="empty"><b>No searches yet</b>Add a search. From today on, OAM shows you new articles that match it.<button class="main wide" data-do="add">Add a search</button></div></main>';
-  h+='<div class="filters"><select data-set="search" aria-label="Search">'+opt('','All searches',ui.search)+S.map(function(s){return opt(s.id,s.name,ui.search);}).join('')+'</select>'+
+  h+='<div class="filters"><select data-set="search" aria-label="Search">'+searchMenu()+'</select>'+
     '<select data-set="show" aria-label="Show">'+opt('all','All',ui.show)+opt('new','New ('+n+')',ui.show)+'</select>'+
-    '<select data-set="tag" aria-label="Tag">'+opt('','Any tag',ui.tag)+allTags().map(function(t){return opt(t[0],t[0]+' ('+t[1]+')',ui.tag);}).join('')+'</select></div><main>'+warnings()+countLine(note,list.length);
+    '<select data-set="tag" aria-label="Tag">'+tagMenu()+'</select></div><main>'+warnings()+countLine(note,list.length);
   h+=list.slice(0,ui.limit).map(function(a){var on=ticks.has(a.id);
     return '<div class="swipe"><div class="card'+(a.seen?' seen':'')+(on?' on':'')+'" data-card="'+esc(a.id)+'"><label><input type="checkbox" data-tick="'+esc(a.id)+'"'+(on?' checked':'')+' aria-label="Tick '+esc(a.title)+'"></label><button class="open" data-do="open" data-id="'+esc(a.id)+'"><b>'+(a.seen?'':'<span class="new">NEW</span>')+esc(a.title)+'</b>'+
       '<span class="meta">'+esc(who(a))+'</span><span class="meta">'+esc([hostName(a),niceDate(a.date)].filter(Boolean).join(' \u00b7 '))+(a.sent?' \u00b7 '+sentText(a):'')+'</span>'+
       (a.tags.length?'<span class="tags">'+a.tags.map(function(t){return '<span class="tag">'+esc(t)+'</span>';}).join('')+'</span>':'')+'</button></div></div>';}).join('');
-  if(!list.length)h+='<div class="empty"><b>'+(checking?'Checking\u2026':'Nothing to show')+'</b>'+(checking?'':ui.tag||ui.search||ui.show==='new'?'No saved articles match these filters.':GONE.size?'You have no articles left here. OAM looks again each time you open it.':'No articles have been published since you set this up. OAM looks again each time you open it.')+'</div>';
+  if(!list.length)h+='<div class="empty"><b>'+(checking?'Checking\u2026':'Nothing to show')+'</b>'+(checking?'':ui.tag||ui.search||ui.show==='new'?'No saved articles match these filters.':GONE.size||A.size?'You have no articles left here. OAM looks again each time you open it.':'No articles have been published since you set this up. OAM looks again each time you open it.')+'</div>';
   if(list.length>ui.limit)h+='<button class="wide" data-do="more">Show more ('+(list.length-ui.limit)+' left)</button>';
   if(n&&!ticks.size&&list.some(function(a){return !a.seen;}))h+='<button class="wide" data-do="allseen">Mark these as seen</button>';
   h+='</main><div class="foot">';
@@ -452,8 +463,8 @@ V.tagticked=function(){
   return header('Tag '+plural(l.length,'article'))+'<main class="pad"><p class="hint">A filled tag is on every ticked article. Tap to add it to all of them, or to take it off.</p>'+tagPicker(function(t){return l.every(function(a){return a.tags.indexOf(t)>=0;});})+'</main>';
 };
 V.searches=function(){
-  return header('Searches')+'<main class="pad">'+S.map(function(s){var n=0;A.forEach(function(a){if(a.searches.indexOf(s.id)>=0)n++;});
-    return '<div class="item"><b>'+esc(s.name)+'</b><div class="q">'+esc(s.words)+'</div><p class="hint">Since '+esc(niceDate(s.since))+' \u00b7 '+plural(n,'article')+' \u00b7 '+(s.lang==='en'?'English':'Any language')+'</p><div class="row"><button data-do="edit" data-id="'+esc(s.id)+'">Edit</button><button class="danger" data-do="delete" data-id="'+esc(s.id)+'">Delete</button></div></div>';}).join('')+'<button class="main wide" data-do="add">Add a search</button></main>';
+  return header('Searches')+'<main class="pad">'+S.map(function(s){var n=0,k=0;A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.sent)k++;else n++;});
+    return '<div class="item"><b>'+esc(s.name)+'</b><div class="q">'+esc(s.words)+'</div><p class="hint">Since '+esc(niceDate(s.since))+' \u00b7 '+plural(n,'article')+(k?' and '+k+' in the archive':'')+' \u00b7 '+(s.lang==='en'?'English':'Any language')+'</p><div class="row"><button data-do="edit" data-id="'+esc(s.id)+'">Edit</button><button class="danger" data-do="delete" data-id="'+esc(s.id)+'">Delete</button></div></div>';}).join('')+'<button class="main wide" data-do="add">Add a search</button></main>';
 };
 V.edit=function(){
   var d=ui.draft;return header(d.id?'Edit search':'New search')+'<main class="pad">'+(ui.err?msg({bad:true,text:ui.err}):'')+
@@ -528,11 +539,11 @@ var DO={
   edit:function(b){var s=S.find(function(x){return x.id===b.dataset.id;});if(s)go('edit',{draft:JSON.parse(JSON.stringify(s))});},
   delete:function(b){
     var s=S.find(function(x){return x.id===b.dataset.id;});if(!s)return;
-    if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';toast('Deletes the search and its untagged articles. Tagged ones stay.');setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Delete';}},4000);return;}
+    if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';toast('Deletes the search and its untagged articles. Tagged and archived ones stay.');setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Delete';}},4000);return;}
     S=S.filter(function(x){return x!==s;});var gone=[],kept=[];
-    A.forEach(function(a){var i=a.searches.indexOf(s.id);if(i<0)return;a.searches.splice(i,1);if(!a.searches.length&&!a.tags.length)gone.push(a.id);else kept.push(a);});
-    gone.forEach(function(i){A.delete(i);ticks.delete(i);});if(ui.search===s.id)ui.search='';
-    UNDO=UNDO.filter(function(a){var i=a.searches.indexOf(s.id);if(i>=0)a.searches.splice(i,1);return i<0||a.searches.length||a.tags.length;});putMeta('undo',UNDO);
+    A.forEach(function(a){var i=a.searches.indexOf(s.id);if(i<0)return;a.searches.splice(i,1);if(!a.searches.length&&!a.tags.length&&!a.sent)gone.push(a.id);else kept.push(a);});
+    gone.forEach(function(i){A.delete(i);ticks.delete(i);});if(ui.search===s.id||ui.search==='archive:'+s.id)ui.search='';
+    UNDO=UNDO.filter(function(a){var i=a.searches.indexOf(s.id);if(i>=0)a.searches.splice(i,1);return i<0||a.searches.length||a.tags.length||a.sent;});putMeta('undo',UNDO);
     putMeta('searches',S);putArticles(kept);dropArticles(gone);render();
   },
   savesearch:async function(){
