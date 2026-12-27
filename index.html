@@ -33,7 +33,12 @@ main{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:10px 10px 20px}
 main.pad{padding:16px 16px 32px}
 .msg{margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#fff;border-left:5px solid var(--navy2);overflow-wrap:anywhere}
 .msg.bad{border-color:var(--bad)}.msg.good{border-color:var(--good)}
-.card{display:flex;margin-bottom:8px;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.swipe{position:relative;margin-bottom:8px;border-radius:12px}
+.swipe.going{background:var(--mut)}.swipe.far{background:var(--bad)}
+.swipe.going::after{content:'Delete';position:absolute;right:18px;top:50%;transform:translateY(-50%);color:#fff;font-weight:700}
+.card,.card *{touch-action:pan-y}
+.card{position:relative;z-index:1;display:flex;transition:transform .14s;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.card.drag{transition:none}
 .card.on{border-color:var(--navy2);background:#f2f7ff}
 .card label{flex:none;width:50px;display:flex;justify-content:center;padding-top:14px}
 .card input{width:24px;height:24px;margin:0;accent-color:var(--navy)}
@@ -66,7 +71,7 @@ ul.plain{margin:6px 0 0;padding-left:20px}ul.plain li{margin-bottom:4px;overflow
 a{color:var(--navy2)}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);width:max-content;max-width:88%;padding:11px 16px;border-radius:12px;background:#131a24;color:#fff;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
-@media (prefers-reduced-motion:reduce){#toast{transition:none}}
+@media (prefers-reduced-motion:reduce){#toast,.card{transition:none}}
 </style>
 </head>
 <body>
@@ -74,7 +79,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1';
+var APP_VERSION='1.1.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -95,7 +100,7 @@ var decoder=document.createElement('textarea');
 function clean(s){decoder.innerHTML=String(s||'').replace(/<\/?[a-z][^<>]*>/gi,'').replace(/</g,'&lt;');return decoder.value.replace(/\s+/g,' ').trim();}
 
 /* ---------- storage: IndexedDB "oam-db" on this phone ---------- */
-var db=null,A=new Map(),S=[],SET={apiKey:'',scriptUrl:'',passphrase:''},LAST=null,PENDING=null,storageBad=false;
+var db=null,A=new Map(),GONE=new Set(),S=[],SET={apiKey:'',scriptUrl:'',passphrase:''},LAST=null,PENDING=null,storageBad=false;
 function openDb(){return new Promise(function(ok,no){
   var r=indexedDB.open('oam-db',1);
   r.onupgradeneeded=function(){r.result.createObjectStore('articles',{keyPath:'id'});r.result.createObjectStore('meta');};
@@ -103,12 +108,18 @@ function openDb(){return new Promise(function(ok,no){
 function tx(store,mode,fn){return new Promise(function(ok,no){var t=db.transaction(store,mode),out=fn(t.objectStore(store));t.oncomplete=function(){ok(out&&out.result);};t.onerror=t.onabort=function(){no(t.error);};});}
 function saveFailed(){storageBad=true;render();}
 function putMeta(k,v){return tx('meta','readwrite',function(s){s.put(v,k);}).catch(saveFailed);}
-function putArticles(list){return tx('articles','readwrite',function(s){list.forEach(function(a){s.put(a);});}).catch(saveFailed);}
+function putArticles(list){return tx('articles','readwrite',function(s){list.forEach(function(a){if(!GONE.has(a.id))s.put(a);});}).catch(saveFailed);}
 function dropArticles(ids){return tx('articles','readwrite',function(s){ids.forEach(function(i){s.delete(i);});}).catch(saveFailed);}
+// The ID is remembered in the same step, because every check asks OpenAlex for the same articles again.
+function deleteForGood(id){
+  if(!A.has(id))return;A.delete(id);ticks.delete(id);GONE.add(id);
+  return new Promise(function(ok,no){var t=db.transaction(['articles','meta'],'readwrite');t.objectStore('articles').delete(id);t.objectStore('meta').put(Array.from(GONE),'deleted');t.oncomplete=ok;t.onerror=t.onabort=function(){no(t.error);};}).catch(saveFailed);
+}
 async function loadAll(){
   db=await openDb();
   (await tx('articles','readonly',function(s){return s.getAll();})).forEach(function(a){A.set(a.id,a);});
   S=(await tx('meta','readonly',function(s){return s.get('searches');}))||[];
+  GONE=new Set((await tx('meta','readonly',function(s){return s.get('deleted');}))||[]);
   SET=Object.assign(SET,await tx('meta','readonly',function(s){return s.get('settings');}));
   LAST=(await tx('meta','readonly',function(s){return s.get('lastCheck');}))||null;
   PENDING=(await tx('meta','readonly',function(s){return s.get('pendingSend');}))||null;
@@ -199,11 +210,11 @@ function fromOpenAlex(w){
     date:w.publication_date||'',type:w.type||'article',source:clean(src.display_name),rawSource:clean(loc.raw_source_name),sourceType:src.type||'',publisher:clean(src.host_organization_name),
     issn:src.issn_l||'',volume:b.volume||'',issue:b.issue||'',first:b.first_page||'',last:b.last_page||'',link:/^https?:\/\//i.test(loc.landing_page_url||'')?loc.landing_page_url:'',abstract:rebuildAbstract(w.abstract_inverted_index)};
 }
-// Saves one page of results. Details are refreshed; tags, "seen" and "sent" are never touched.
+// Saves one page of results. Deleted articles stay deleted. Details are refreshed; tags, "seen" and "sent" are never touched.
 async function keep(s,results){
   var changed=[],fresh=0;
   results.forEach(function(w){
-    var n=fromOpenAlex(w);if(!n.date||n.date<s.since)return;
+    var n=fromOpenAlex(w);if(!n.date||n.date<s.since||GONE.has(n.id))return;
     var old=A.get(n.id);
     if(!old){n.searches=[s.id];n.tags=[];n.seen=false;n.sent=null;n.found=new Date().toISOString();A.set(n.id,n);changed.push(n);fresh++;return;}
     var before=JSON.stringify(old);
@@ -375,10 +386,10 @@ V.list=function(){
     '<select data-set="show" aria-label="Show">'+opt('all','All',ui.show)+opt('new','New ('+n+')',ui.show)+'</select>'+
     '<select data-set="tag" aria-label="Tag">'+opt('','Any tag',ui.tag)+allTags().map(function(t){return opt(t[0],t[0]+' ('+t[1]+')',ui.tag);}).join('')+'</select></div><main>'+warnings()+msg(note);
   h+=list.slice(0,ui.limit).map(function(a){var on=ticks.has(a.id);
-    return '<div class="card'+(a.seen?' seen':'')+(on?' on':'')+'"><label><input type="checkbox" data-tick="'+esc(a.id)+'"'+(on?' checked':'')+' aria-label="Tick '+esc(a.title)+'"></label><button class="open" data-do="open" data-id="'+esc(a.id)+'"><b>'+(a.seen?'':'<span class="new">NEW</span>')+esc(a.title)+'</b>'+
+    return '<div class="swipe"><div class="card'+(a.seen?' seen':'')+(on?' on':'')+'" data-card="'+esc(a.id)+'"><label><input type="checkbox" data-tick="'+esc(a.id)+'"'+(on?' checked':'')+' aria-label="Tick '+esc(a.title)+'"></label><button class="open" data-do="open" data-id="'+esc(a.id)+'"><b>'+(a.seen?'':'<span class="new">NEW</span>')+esc(a.title)+'</b>'+
       '<span class="meta">'+esc(who(a))+'</span><span class="meta">'+esc([hostName(a),niceDate(a.date)].filter(Boolean).join(' \u00b7 '))+(a.sent?' \u00b7 '+sentText(a):'')+'</span>'+
-      (a.tags.length?'<span class="tags">'+a.tags.map(function(t){return '<span class="tag">'+esc(t)+'</span>';}).join('')+'</span>':'')+'</button></div>';}).join('');
-  if(!list.length)h+='<div class="empty"><b>'+(checking?'Checking\u2026':'Nothing to show')+'</b>'+(checking?'':ui.tag||ui.search||ui.show==='new'?'No saved articles match these filters.':'No articles have been published since you set this up. OAM looks again each time you open it.')+'</div>';
+      (a.tags.length?'<span class="tags">'+a.tags.map(function(t){return '<span class="tag">'+esc(t)+'</span>';}).join('')+'</span>':'')+'</button></div></div>';}).join('');
+  if(!list.length)h+='<div class="empty"><b>'+(checking?'Checking\u2026':'Nothing to show')+'</b>'+(checking?'':ui.tag||ui.search||ui.show==='new'?'No saved articles match these filters.':GONE.size?'You have no articles left here. OAM looks again each time you open it.':'No articles have been published since you set this up. OAM looks again each time you open it.')+'</div>';
   if(list.length>ui.limit)h+='<button class="wide" data-do="more">Show more ('+(list.length-ui.limit)+' left)</button>';
   if(n&&!ticks.size&&list.some(function(a){return !a.seen;}))h+='<button class="wide" data-do="allseen">Mark these as seen</button>';
   h+='</main><div class="foot">';
@@ -431,11 +442,10 @@ V.export=function(){
   return h+'<h2>Articles</h2><ul class="plain">'+l.map(function(a){return '<li>'+esc(a.title)+'</li>';}).join('')+'</ul></main>';
 };
 V.settings=function(){
-  return header('Settings')+'<main class="pad">'+msg(sendNote)+'<h2>OpenAlex</h2><label class="fld" for="k">API key</label><input type="password" id="k" autocomplete="off" value="'+esc(SET.apiKey)+'"><p class="hint">Free from openalex.org/settings/api-key.</p>'+
+  return header('Settings')+'<main class="pad">'+msg(sendNote)+'<h2>App</h2><p>Version '+APP_VERSION+'</p><button class="wide" data-do="update">Check for update</button><h2>OpenAlex</h2><label class="fld" for="k">API key</label><input type="password" id="k" autocomplete="off" value="'+esc(SET.apiKey)+'"><p class="hint">Free from openalex.org/settings/api-key.</p>'+
     '<h2>Email</h2><label class="fld" for="u">Script address</label><input type="url" id="u" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/\u2026/exec" value="'+esc(SET.scriptUrl)+'">'+
     '<label class="fld" for="p">Passphrase</label><input type="password" id="p" autocomplete="off" value="'+esc(SET.passphrase)+'"><p class="hint">These stay on this phone.</p>'+
-    '<button class="main wide" data-do="saveset">Save</button><button class="wide" data-do="testlink"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking\u2026':'Save and check the email link')+'</button>'+
-    '<h2>App</h2><p>Version '+APP_VERSION+'</p><button class="wide" data-do="update">Check for update</button></main>';
+    '<button class="main wide" data-do="saveset">Save</button><button class="wide" data-do="testlink"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking\u2026':'Save and check the email link')+'</button></main>';
 };
 function render(){
   var m=document.querySelector('main'),y=m?m.scrollTop:0,same=document.body.dataset.view===ui.view,keepVal=same&&ui.view!=='list'?Array.from(document.querySelectorAll('#app input[id],#app textarea[id]')).map(function(e){return [e.id,e.type==='checkbox'?e.checked:e.value];}):[];
@@ -512,6 +522,29 @@ document.addEventListener('change',function(e){
   else if(t.dataset.set){ui[t.dataset.set]=t.value;ui.limit=80;ticks.clear();render();document.querySelector('main').scrollTop=0;}
 });
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id==='newtag'){e.preventDefault();addNewTag();}});
+
+/* ---------- swipe a card left: read, and deleted ---------- */
+var drag=null;
+function endDrag(e){
+  if(!drag||e.pointerId!==drag.pid)return;var d=drag;drag=null;if(!d.on)return;
+  d.card.classList.remove('drag');
+  if(e.type==='pointerup'&&d.far&&d.card.isConnected){d.card.style.transform='translateX(-101%)';setTimeout(function(){deleteForGood(d.id);render();},140);return;}
+  d.card.style.transform='';setTimeout(function(){d.card.parentNode.classList.remove('going','far');},140);
+}
+document.addEventListener('pointerdown',function(e){
+  var c=e.target.closest('[data-card]');if(!c||!e.isPrimary||e.pointerType==='mouse')return;
+  drag={pid:e.pointerId,id:c.dataset.card,card:c,x:e.clientX,y:e.clientY,on:false,far:false};
+});
+document.addEventListener('pointermove',function(e){
+  if(!drag||e.pointerId!==drag.pid)return;if(!drag.card.isConnected){drag=null;return;}
+  var dx=e.clientX-drag.x,dy=Math.abs(e.clientY-drag.y),box=drag.card.parentNode;
+  if(!drag.on){if(dy>10&&dy>=Math.abs(dx)){drag=null;return;}if(dx>-10)return;drag.on=true;drag.card.classList.add('drag');box.classList.add('going');}
+  drag.far=dx<-0.35*box.offsetWidth;box.classList.toggle('far',drag.far);   // red means letting go now deletes it
+  drag.card.style.transform='translateX('+Math.min(0,dx)+'px)';
+});
+// Without this Chrome sees a sideways fling, and ignores any tap in the next half second.
+document.addEventListener('touchmove',function(e){if(drag&&drag.on&&e.cancelable)e.preventDefault();},{passive:false});
+document.addEventListener('pointerup',endDrag);document.addEventListener('pointercancel',endDrag);
 
 /* ---------- updating, as Bay13 does ---------- */
 var hosted=/^https?:$/.test(location.protocol)&&'serviceWorker' in navigator;

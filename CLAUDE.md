@@ -4,16 +4,17 @@ A web app, installed from GitHub Pages, that shows new OpenAlex articles matchin
 
 ## Files
 - `index.html`: the whole app (styles, storage, OpenAlex, export, screens). `APP_VERSION` is near the top of the script.
-- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (`'v1'` and `'1'`). It ignores other sites, so OpenAlex and Google requests are never cached.
+- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (`'v1.1.0'` and `'1.1.0'`). It ignores other sites, so OpenAlex and Google requests are never cached.
 - `apps-script/Code.gs`, `apps-script/SETUP.md`: the email script the user runs in his Google account. `SCRIPT_VERSION` there and in `index.html` must match. Raise both only when he must paste new code, and tell him so.
 - `tests/test.js`: `node tests/test.js [screenshot folder]`. Real Chrome at 412 x 915, made-up replies. Runs the real `Code.gs` with stand-ins for Google's services.
 
 ## Rules that are easy to break
 - **Public repository.** No email address, key, script address, passphrase, search or tag, in code, tests or pull requests.
 - **Shared browser storage.** All of the user's GitHub Pages apps share one origin. Every name starts with `oam-`, and nothing else is ever cleared.
-- **Never lose saved data.** IndexedDB `oam-db` version 1: store `articles` (key `id`), store `meta` (`searches`, `settings`, `lastCheck`, `pendingSend`, `format`). `format` is 1. A change of format needs a conversion and a test of it.
+- **Never lose saved data.** IndexedDB `oam-db` version 1: store `articles` (key `id`), store `meta` (`searches`, `settings`, `lastCheck`, `pendingSend`, `deleted`, `format`). `format` is 1. A change of format needs a conversion and a test of it.
 - **The set-up date never changes.** `search.since` is the phone's local date when the search was made. Editing keeps it. Records dated before it are dropped even if OpenAlex returns them.
 - **Always ask for everything since set-up**, and compare IDs, so late arrivals are caught. `keep()` refreshes an article's details but never its `tags`, `seen` or `sent`.
+- **Deleted stays deleted.** Swiping a card left removes the article and adds its ID to `deleted` (`GONE` in the code), in one transaction. `keep()` and `putArticles()` skip those IDs, or the next check would bring the article back as new.
 - **"Sent" only when the script confirms it.** An unsent batch keeps its request id (`pendingSend`), and the script refuses to email the same id twice within six hours.
 
 ## OpenAlex
@@ -35,4 +36,4 @@ The user's Ibidem drops every record after the first when importing RIS, so the 
 - Names: `lastFirst()` marks any it cannot be sure of, and the export screen lists them.
 
 ## Changes
-One branch and one pull request each. Merge only when the user says "publish". Just before merging, take the next number, put it in `index.html` and `sw.js`, and add a line to `CHANGELOG.md`.
+All work is on `main`: no branches and no pull requests. GitHub Pages serves `main`, so a push is a release: push only when the user says "publish". Versions are numbered major.minor.patch (the first release, "Version 1", is 1.0.0). Put the number in `index.html` and `sw.js`, and add a line to `CHANGELOG.md`.

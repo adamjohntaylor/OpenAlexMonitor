@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1'","APP_VERSION='2'").replace("'v1'","'v2'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.1.0'","APP_VERSION='1.2.0'").replace("'v1.1.0'","'v1.2.0'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -77,6 +77,24 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   ok((await p.$$('.card.seen')).length===1&&(await p.$$('.card .tag')).length===2,'seen and tags kept after a check');
   await p.selectOption('[data-set=tag]','to read');ok((await titles()).length===1,'filter by tag');ok(/Export all 1/.test(await T('.foot')),'export all with a tag');await p.selectOption('[data-set=tag]','');
   await p.selectOption('[data-set=show]','new');ok((await titles()).length===4,'filter by new');await p.selectOption('[data-set=show]','all');
+  // swiping
+  // The touch session is closed after each swipe: left open, it breaks Playwright's offline mode.
+  const swipe=async(id,dx,dy=0,end='touchEnd',during,rest=350)=>{const cdp=await c.newCDPSession(p);const r=await p.locator(`[data-card=${id}]`).boundingBox(),x=dx<0?340:100,y=r.y+r.height/2,ev=(type,i)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:i===null?[]:[{x:x+dx*i/10,y:y+dy*i/10}]});
+    await ev('touchStart',0);for(let i=1;i<=10;i++){await ev('touchMove',i);await p.waitForTimeout(12);}if(during)await during();await ev(end,null);await p.waitForTimeout(rest);await cdp.detach();};
+  const has=id=>p.evaluate(i=>A.has(i),id),onPhone=()=>p.evaluate(async()=>({ids:await tx('articles','readonly',s=>s.getAllKeys()),gone:await tx('meta','readonly',s=>s.get('deleted'))}));
+  await swipe('W6',-60);ok(await has('W6')&&await p.evaluate(()=>!document.querySelector('.going')&&ui.view==='list'),'short swipe: card springs back, nothing opens');
+  await swipe('W6',260);ok(await has('W6'),'swipe right does nothing');await swipe('W6',-30,-200);ok(await has('W6'),'scrolling does nothing');
+  await swipe('W6',-260,0,'touchCancel');ok(await has('W6'),'interrupted swipe deletes nothing');
+  await swipe('W6',-260,0,'touchEnd',()=>p.evaluate(()=>render()));ok(await has('W6'),'list redrawn mid-swipe: nothing deleted');
+  const newBefore=await p.evaluate(()=>countNew());await p.check('[data-tick=W6]');await swipe('W6',-260,0,'touchEnd',()=>shot('3b-swipe'));
+  ok(!(await has('W6'))&&(await titles()).length===4&&await p.evaluate(()=>ui.view==='list'&&!ticks.size),'swipe left deletes, and unticks');ok(await p.evaluate(()=>countNew())===newBefore-1,'no longer counted as new');
+  let ph=await onPhone();ok(!ph.ids.includes('W6')&&ph.gone.join()==='W6','deleted from the phone\'s storage');
+  await p.evaluate(()=>{note=null;render();});await tap('check');await settled();ok(/Nothing new/.test(await T('main'))&&!(await has('W6')),'does not come back at the next check');
+  await p.reload();await p.waitForSelector('.card');await settled();ok(!(await has('W6'))&&(await titles()).length===4,'nor after a reload');
+  await p.evaluate(()=>putArticles([{id:'W6'}]));ok(!(await onPhone()).ids.includes('W6'),'a late save cannot bring it back');
+  works.push(work(7,'Another late arrival',day(0)));await tap('check');await settled();ok(await has('W7'),'other new articles still arrive');
+  await swipe('W7',-260,0,'touchEnd',null,150);await tap('searches');await p.waitForTimeout(300);ok(await p.evaluate(()=>ui.view)==='searches'&&!(await has('W7')),'a tap straight after a swipe works');await p.goBack();
+  works.push(work(8,'One more arrival',day(0)));await tap('check');await settled();
   // tag several, export
   for(const i of [2,3,4,5])await p.check(`[data-tick=W${i}]`);await shot('5-ticked');await tap('tagticked');await tap('tag','[data-tag="to read"]');ok(await p.evaluate(()=>['W2','W3','W4','W5'].every(i=>A.get(i).tags.includes('to read'))),'tag several at once');await shot('5b-tag-several');await p.goBack();
   await tap('export');await tap('send');await settled();ok(/Add the script address/.test(await T('main'))&&!mail.length,'email needs settings first');await p.goBack();
@@ -97,11 +115,11 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   ok(/%A van der Berg, Pieter/.test(txt)&&/%A Chen, Wei/.test(txt)&&/%A Smith, John Q\./.test(txt),'names turned round');
   ok(/%0 Book Section[\s\S]*?%B Leading with Hope\r\n/.test(txt)&&!/%B Studies in Tests/.test(txt),'book title, never the series');ok(/%K to read/.test(txt)&&/%R 10\.1234\/test\.2\r\n/.test(txt),'tags as keywords, bare DOI');
   await tap('back');ok((await p.$$('.sent')).length===4,'marked as sent');
-  await p.check('[data-tick=W6]');await tap('export');const [dl]=await Promise.all([p.waitForEvent('download'),tap('savefile')]);ok(/^oam-.*\.enw$/.test(dl.suggestedFilename())&&fs.readFileSync(await dl.path()).toString().startsWith('%0 '),'Save file');await tap('back');
+  await p.check('[data-tick=W8]');await tap('export');const [dl]=await Promise.all([p.waitForEvent('download'),tap('savefile')]);ok(/^oam-.*\.enw$/.test(dl.suggestedFilename())&&fs.readFileSync(await dl.path()).toString().startsWith('%0 '),'Save file');await tap('back');
   // key is sent, reload, offline
   asked=[];await tap('check');await settled();ok(/api_key=test-key/.test(asked[0].url),'API key sent in the address');
   await p.waitForFunction(()=>navigator.serviceWorker.controller);await c.setOffline(true);await p.reload();await p.waitForSelector('.card');ok((await titles()).length===5&&(await p.$$('.card .tag')).length>4,'offline after a reload: articles and tags there');
-  await p.tap('[data-id=W6]');await p.fill('#newtag','offline tag');await tap('newtag');await p.goBack();await tap('check');ok(/No connection/.test(await T('main')),'offline check explained');await shot('8-offline');await p.reload();await p.waitForSelector('.card');ok(/offline tag/.test(await T('main')),'tag added offline is kept');await c.setOffline(false);
+  await p.tap('[data-id=W8]');await p.fill('#newtag','offline tag');await tap('newtag');await p.goBack();await tap('check');ok(/No connection/.test(await T('main')),'offline check explained');await shot('8-offline');await p.reload();await p.waitForSelector('.card');ok(/offline tag/.test(await T('main')),'tag added offline is kept');await c.setOffline(false);
   // allowance, rate limit, key
   for(const [m,re] of [['spent',/allowance is used up.*renews at about/],['key',/does not recognise your API key/],['down',/could not be reached/]]){mode=m;await tap('check');await settled();ok(re.test(await T('main')),'OpenAlex trouble: '+m);if(m==='spent')await shot('9-spent');}
   mode='rate';rateHits=0;await tap('check');await settled();ok(/Nothing new/.test(await T('main'))&&rateHits===2,'rate limit: waits and retries');mode='';
@@ -113,8 +131,9 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await p.evaluate(()=>{S[0].words='principal';});big=250;mode='breaks';await tap('check');await settled();ok(/did not finish.*200 new/.test(await T('main')),'stopped half way: keeps what came');mode='';await tap('check');await settled();ok(/50 new/.test(await T('main')),'next check picks up the rest');await tap('more');ok((await titles()).length===160,'long list opens in parts');big=0;
   // deleting
   await tap('searches');await tap('delete');ok(await p.evaluate(()=>S.length)===1,'one tap does not delete');await tap('delete');ok(await p.evaluate(()=>S.length===0&&A.size===5&&[...A.values()].every(a=>a.tags.length)),'deleting keeps tagged articles');await p.goBack();
+  await c.setOffline(true);await swipe('W2',-260);await c.setOffline(false);ok(!(await has('W2'))&&(await onPhone()).gone.join()==='W6,W7,W2','a tagged article can be swiped away, offline too');
   // update, and neighbours left alone
-  served=true;await p.waitForTimeout(300);await tap('settings');await tap('update');await p.waitForFunction(()=>typeof APP_VERSION!=='undefined'&&APP_VERSION==='2',null,{timeout:15000}).catch(()=>{});ok(await p.evaluate(()=>APP_VERSION)==='2','Check for update brings the new version');
-  await p.waitForTimeout(500);ok(await p.evaluate(async()=>A.size===5&&localStorage.getItem('bay13')==='keep me'&&await caches.has('bay13-v51')&&(await caches.keys()).filter(k=>/^oam-/.test(k)).length===1&&(await indexedDB.databases()).every(d=>/^oam-/.test(d.name))),'articles kept through the update; Bay13\'s storage untouched');
+  served=true;await p.waitForTimeout(300);await tap('settings');ok(await p.evaluate(()=>document.querySelector('main button').dataset.do==='update'),'Check for update is at the top of Settings');await tap('update');await p.waitForFunction(()=>typeof APP_VERSION!=='undefined'&&APP_VERSION==='1.2.0',null,{timeout:15000}).catch(()=>{});ok(await p.evaluate(()=>APP_VERSION)==='1.2.0','Check for update brings the new version');
+  await p.waitForTimeout(500);ok(await p.evaluate(async()=>A.size===4&&GONE.size===3&&localStorage.getItem('bay13')==='keep me'&&await caches.has('bay13-v51')&&(await caches.keys()).filter(k=>/^oam-/.test(k)).length===1&&(await indexedDB.databases()).every(d=>/^oam-/.test(d.name))),'articles and deletions kept through the update; Bay13\'s storage untouched');
   console.log((n-bad)+' of '+n+' passed');await b.close();srv.close();process.exit(bad?1:0);
 })().catch(e=>{console.error(e);process.exit(1);});
