@@ -29,8 +29,16 @@ button.wide{display:block;width:100%;margin-top:12px}button.wide.first{margin:0 
 .bar button{background:transparent;color:#fff;border-color:#ffffff70}
 .bar .undo{flex:none;width:48px;padding:0}.bar .undo svg{display:block;margin:auto}
 .bar .back{min-width:48px;padding:0;border:0;font-size:1.5rem;margin-left:-10px}
-.filters{flex:none;display:flex;gap:8px;padding:8px 10px;background:#fff;border-bottom:1px solid var(--line)}
+.filters{flex:none;display:flex;gap:8px;padding:8px 10px;background:#fff}
 .filters select{flex:1;min-width:0;min-height:46px;padding:0 6px;border:1.5px solid #7c879b;border-radius:10px;background:#fff}
+.finder{flex:none;display:flex;gap:6px;padding:0 10px 8px;background:#fff;border-bottom:1px solid var(--line)}
+.finder .box{position:relative;flex:1;min-width:0}.finder input{min-height:46px;padding:8px 44px 8px 12px}
+.finder>button{flex:none;width:46px;min-height:46px;padding:0}.finder svg{display:block;margin:auto}
+.finder .x{position:absolute;right:0;top:0;width:44px;min-height:46px;padding:0;border:0;background:none;color:var(--mut);font-size:1.5rem;font-weight:400}.finder .x[hidden]{display:none}
+mark{padding:0 1px;border-radius:3px;background:#ffe08a;color:inherit}
+.snip{margin-top:6px;color:var(--ink)}
+.links [aria-pressed=true]{color:var(--ink);text-decoration:none;font-weight:700}
+dl{margin:6px 0 0}dt{margin-top:8px;font-weight:600}dd{margin:0;color:var(--mut)}
 main{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:10px 10px 20px}
 main.pad{padding:16px 16px 32px}
 .msg{margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#fff;border-left:5px solid var(--navy2);overflow-wrap:anywhere}
@@ -88,7 +96,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1.7.0';
+var APP_VERSION='2.0.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -141,6 +149,7 @@ function recallPass(){
   ui.show=l.every(function(a){return !a.seen;})?ui.show:'all';
   if(ui.tag&&!l.every(function(a){return a.tags.indexOf(ui.tag)>=0;}))ui.tag='';
   if(!l.every(inScope))ui.search='';
+  if(ui.find&&!l.every(found))setFind('');
   return putArticles(l);
 }
 // POINT is the list as it stood at the last tap on Check now. Reset goes back to it.
@@ -208,6 +217,125 @@ function buildOql(s){
   if(s.lang==='en')where.push('language is en');
   if(s.types.length)where.push('type is ('+s.types.join(' or ')+')');
   return 'get works since '+s.since+' about ('+s.words+')'+(where.length?' where '+where.join(' and '):'')+', newest first';
+}
+
+/* ---------- finding words in the list, by PDFSearch's rules ----------
+   The same query language and the same word matching as PDFSearch (query.py, search.py and SQLite's
+   FTS5 with its Porter stemmer). An article takes the place of a page. A phrase, w/N or pre/N
+   must fall within one part of it (title, authors, journal, abstract, or a single tag). */
+function QueryError(t){this.text=t;}
+function readQuery(raw){
+  var q=String(raw).replace(/[\u201c\u201d\u201e]/g,'"'),bad=function(t){throw new QueryError(t);};
+  if((q.match(/"/g)||[]).length%2)bad('A quotation mark is missing. Every phrase needs one at both ends.');
+  var depth=0;Array.from(q.replace(/"[^"]*"/g,' ')).forEach(function(c){depth+=(c==='(')-(c===')');if(depth<0)bad('A closing bracket has no opening one before it.');});
+  if(depth)bad('A closing bracket is missing.');
+  var T=[],i=0,re=/(\()|(\))|("[^"]*")|((?:w|pre)\/\d+)|(\b(?:AND|OR|NOT)\b)|([^\s()"]+)/gi,m;
+  while((m=re.exec(q))){
+    if(m[1])T.push(['(']);else if(m[2])T.push([')']);else if(m[3])T.push(['phrase',m[3]]);
+    else if(m[4]){var p=m[4].toLowerCase().split('/');T.push([p[0],Number(p[1])]);}
+    else if(m[5])T.push([m[5].toUpperCase()]);else T.push(['term',m[6]]);
+  }
+  if(!T.length)bad('Type a word to find.');
+  var kind=function(k){return T[k===undefined?i:k]?T[k===undefined?i:k][0]:null;},near=function(k){return k==='w'||k==='pre';};
+  function atom(words,phrase){
+    var star=/\*$/.test(words[words.length-1]),text=words.join(' ');
+    if(!phrase&&!text.replace(/\*+$/,''))bad('A * needs the start of a word before it, like lead*.');
+    return {op:'atom',text:text,star:star};
+  }
+  function or(){var l=and();while(kind()==='OR'){i++;l={op:'or',l:l,r:and()};}return l;}
+  function and(){
+    var l=one();
+    for(;;){var k=kind();
+      if(k==='AND'){i++;l={op:'and',l:l,r:one()};}
+      else if(k==='NOT'){i++;l={op:'not',l:l,r:one()};}
+      else if(k==='('||k==='phrase'||k==='term')l={op:'and',l:l,r:one()};
+      else return l;}
+  }
+  function one(){
+    if(kind()==='NOT')bad('NOT must follow a word, for example: mentoring NOT coaching.');
+    var j=i,d=0;do{if(kind(j)==='(')d++;else if(kind(j)===')')d--;j++;}while(d>0&&j<T.length);
+    var first=operand(near(kind(j)));if(!near(kind()))return first;
+    var list=[first],op=kind(),n=0;
+    while(near(kind())){if(kind()!==op)bad('Do not mix w/ and pre/ in one chain. Use brackets.');n=Math.max(n,T[i][1]);i++;list.push(operand(true));}
+    return {op:'near',list:list,n:n,ordered:op==='pre'};
+  }
+  function operand(inNear){
+    var t=T[i++],k=t?t[0]:null;
+    if(k==='phrase'){var w=t[1].slice(1,-1).split(/\s+/).filter(Boolean);if(!w.length)bad('There is an empty phrase.');return atom(w,true);}
+    if(k==='term')return atom([t[1]],false);
+    if(k==='('){if(inNear)return group();var x=or();if(kind()!==')')bad('A closing bracket is missing.');i++;return x;}
+    if(k===null){var p=T[T.length-1];bad('The search ends with '+(near(p[0])?p[0]+'/'+p[1]:p[0])+'. Add a word after it.');}
+    if(k===')')bad('There is an empty pair of brackets, or a closing bracket where a word should be.');
+    var name=near(k)?k+'/'+t[1]:k;bad(name+' must come between two words, for example: pastoral '+name+' power.');
+  }
+  function group(){
+    var alts=[],only='Brackets beside w/ or pre/ can hold only words or phrases joined by OR.';
+    for(;;){if(kind()!=='phrase'&&kind()!=='term')bad(only);alts.push(operand(true));var k=kind();i++;if(k===')')return {op:'group',list:alts};if(k!=='OR')bad(only);}
+  }
+  var ast=or();if(kind()!==null)bad('OAM could not read the search near \u201c'+(T[i][1]||T[i][0])+'\u201d.');
+  return ast;
+}
+// Words are runs of letters and digits, without case or accents. Each is {t: word or stem, s: start, e: end}.
+var stems=new Map();
+function wordsOf(text,exact){
+  var out=[],re=/[\p{L}\p{N}\p{Co}][\p{L}\p{N}\p{Co}\p{M}]*/gu,m;
+  while((m=re.exec(text))){var w=m[0].normalize('NFD').replace(/\p{M}+/gu,'').toLowerCase();if(!exact){var k=stems.get(w);if(k===undefined)stems.set(w,k=stem(w));w=k;}out.push({t:w,s:m.index,e:m.index+m[0].length});}
+  return out;
+}
+// The Porter stemmer as SQLite has it. It counts bytes, so the word is handled as UTF-8.
+function stem(word){
+  var b=unescape(encodeURIComponent(word));if(b.length<3||b.length>64)return word;
+  var vowel=function(c,y){return /[aeiou]/.test(c)||(y&&c==='y');};
+  var vc=function(s,cons){var i,c=cons;for(i=0;i<s.length;i++)if(!(c=!vowel(s[i],c)))break;for(i++;i<s.length;i++)if((c=!vowel(s[i],c)))return i+1;return 0;};
+  var m0=function(s){return vc(s,false)>0;},m1=function(s){var n=vc(s,false);return n>0&&vc(s.slice(n),true)>0;},mEq1=function(s){var n=vc(s,false);return n>0&&!vc(s.slice(n),true);};
+  var cvc=function(s){if(/[wxy]$/.test(s))return false;var k=0,c=false;for(var i=0;i<s.length;i++){c=!vowel(s[i],c);k=(k<<1)+(c?1:0);}return (k&7)===5;};
+  var hasVowel=function(s){for(var i=0;i<s.length;i++)if(vowel(s[i],i>0))return true;return false;};
+  var swap=function(list,ok){for(var i=0;i<list.length;i++){var f=list[i][0];if(b.length>f.length&&b.slice(-f.length)===f){var r=b.slice(0,-f.length);if((list[i][2]||ok)(r))b=r+list[i][1];return;}}};
+  if(/s$/.test(b)){if(/es$/.test(b))b=b.slice(0,(b.length>4&&/sses$/.test(b))||(b.length>3&&/ies$/.test(b))?-2:-1);else if(!/ss$/.test(b))b=b.slice(0,-1);}
+  var cut=false;
+  if(b.length>3&&/eed$/.test(b)){if(m0(b.slice(0,-3)))b=b.slice(0,-1);}
+  else if(b.length>2&&/ed$/.test(b)){if(hasVowel(b.slice(0,-2))){b=b.slice(0,-2);cut=true;}}
+  else if(b.length>3&&/ing$/.test(b)&&hasVowel(b.slice(0,-3))){b=b.slice(0,-3);cut=true;}
+  if(cut){
+    var z=b[b.length-1];
+    if(b.length>2&&/(at|bl|iz)$/.test(b))b+='e';
+    else if(!vowel(z,false)&&!/[lsz]/.test(z)&&z===b[b.length-2])b=b.slice(0,-1);
+    else if(mEq1(b)&&cvc(b))b+='e';
+  }
+  if(/y$/.test(b)&&hasVowel(b.slice(0,-1)))b=b.slice(0,-1)+'i';
+  swap([['ational','ate'],['tional','tion'],['enci','ence'],['anci','ance'],['izer','ize'],['logi','log'],['bli','ble'],['alli','al'],['entli','ent'],['eli','e'],['ousli','ous'],['ization','ize'],['ation','ate'],['ator','ate'],['alism','al'],['iveness','ive'],['fulness','ful'],['ousness','ous'],['aliti','al'],['iviti','ive'],['biliti','ble']],m0);
+  swap([['ical','ic'],['ness',''],['icate','ic'],['iciti','ic'],['ful',''],['ative',''],['alize','al']],m0);
+  swap([['al',''],['ance',''],['ence',''],['er',''],['ic',''],['able',''],['ible',''],['ant',''],['ement',''],['ment',''],['ent',''],['ion','',function(r){return /[st]$/.test(r)&&m1(r);}],['ou',''],['ism',''],['ate',''],['iti',''],['ous',''],['ive',''],['ize','']],m1);
+  if(/e$/.test(b)){var r=b.slice(0,-1);if(m1(r)||(mEq1(r)&&!cvc(r)))b=r;}
+  if(b.length>1&&/ll$/.test(b)&&m1(b.slice(0,-1)))b=b.slice(0,-1);
+  return decodeURIComponent(escape(b));
+}
+// Where an atom, or any alternative of a group, occurs in one part: [position, length] pairs.
+function places(node,words,exact){
+  if(node.op==='group')return [].concat.apply([],node.list.map(function(a){return places(a,words,exact);}));
+  var seq=node[exact?'exact':'stem']||(node[exact?'exact':'stem']=wordsOf(node.text,exact).map(function(w){return w.t;})),out=[];
+  if(seq.length)for(var p=0;p+seq.length<=words.length;p++)if(seq.every(function(t,k){var w=words[p+k].t;return k===seq.length-1&&node.star?w.indexOf(t)===0:w===t;}))out.push([p,seq.length]);
+  return out;
+}
+function nearHits(node,words,exact){
+  var P=node.list.map(function(o){return places(o,words,exact);}),hits=[],inside=function(q,top){return q[0]<=top&&q[0]>=top-q[1]-node.n;};
+  if(P.some(function(l){return !l.length;}))return hits;
+  // Everything within N words: no operand ends more than N words before the last one starts.
+  [].concat.apply([],P).forEach(function(z){if(P.every(function(l){return l.some(function(q){return inside(q,z[0]);});}))P.forEach(function(l){l.forEach(function(q){if(inside(q,z[0]))hits.push(q);});});});
+  if(!node.ordered||!hits.length)return hits;
+  // pre/N: each operand also starts after the one before it ends, at most N words on.
+  var chains=P[0].map(function(q){return [q];});
+  P.slice(1).forEach(function(l){var next=[],had=new Set();chains.forEach(function(c){var e=c[c.length-1][0]+c[c.length-1][1];l.forEach(function(q){var key=q[0]+','+q[1];if(q[0]>=e&&q[0]-e<=node.n&&!had.has(key)){had.add(key);next.push(c.concat([q]));}});});chains=next;});
+  return [].concat.apply([],chains);
+}
+// parts: arrays of words. Returns null for no match, or for each part the [position, length] pairs to mark.
+function evaluate(node,parts,exact){
+  var a,b,join=function(x,y){return x.map(function(l,i){return l.concat(y[i]);});};
+  if(node.op==='and')return (a=evaluate(node.l,parts,exact))&&(b=evaluate(node.r,parts,exact))?join(a,b):null;
+  if(node.op==='or'){a=evaluate(node.l,parts,exact);b=evaluate(node.r,parts,exact);return a&&b?join(a,b):a||b;}
+  if(node.op==='not')return (a=evaluate(node.l,parts,exact))&&!evaluate(node.r,parts,exact)?a:null;
+  var h=parts.map(function(w){return node.op==='near'?nearHits(node,w,exact):places(node,w,exact);});
+  return h.some(function(l){return l.length;})?h:null;
 }
 
 /* ---------- talking to OpenAlex ---------- */
@@ -355,6 +483,11 @@ function bookTitle(a){  // for a chapter, OpenAlex may give only the name of the
   return a.sourceType==='book series'?'':(a.source||a.rawSource);
 }
 function hostName(a){return (a.type==='book-chapter'&&bookTitle(a))||a.source||a.rawSource;}
+// The name of each search that found the article, then its tags. Ibidem separates keywords with ; so a name cannot hold one.
+function keywordsOf(a){
+  var names=S.filter(function(s){return a.searches.indexOf(s.id)>=0;}).map(function(s){return s.name.replace(/\s*;\s*/g,', ');}),had=new Set();
+  return names.concat(a.tags).filter(function(k){k=k.toLowerCase();return !had.has(k)&&had.add(k);});
+}
 function buildFile(list){
   var changes=new Map(),names=[],gaps=[];changes.lost=new Set();
   var recs=list.map(function(a){
@@ -368,7 +501,7 @@ function buildFile(list){
     if(!chapter){put('V',a.volume);put('N',a.issue);}
     put('P',(a.last&&a.last!==a.first?a.first+'\u2013'+a.last:a.first).replace(/(\d)-(?=\d)/g,'$1\u2013'));
     if(chapter)put('I',a.publisher);else put('@',a.issn);
-    put('X',a.abstract);a.tags.forEach(function(t){put('K',t);});
+    put('X',a.abstract);keywordsOf(a).forEach(function(t){put('K',t);});
     if(/^10\.\d{4,9}\/\S+$/.test(a.doi))put('R',a.doi);
     return L;
   });
@@ -418,7 +551,7 @@ async function saveFile(){
 function markSent(list,how){var at=new Date().toISOString();list.forEach(function(a){a.sent={at:at,how:how};delete a.pass;a.seen=true;});return putArticles(list);}
 
 /* ---------- screens ---------- */
-var ui={view:'list',id:null,search:'',show:'all',tag:'',limit:80,exp:[],draft:null,err:'',busy:false,open:new Set()},ticks=new Set(),stack=[];
+var ui={view:'list',id:null,search:'',show:'all',tag:'',limit:80,exp:[],draft:null,err:'',busy:false,open:new Set(),find:'',typed:'',exact:false},ticks=new Set(),stack=[];
 function go(view,more){var m=document.querySelector('main');stack.push({view:ui.view,id:ui.id,y:m?m.scrollTop:0});history.pushState({n:stack.length},'');Object.assign(ui,{view:view,err:''},more);render();var n=document.querySelector('main');if(n)n.scrollTop=0;}
 function back(){if(stack.length)history.back();}
 window.addEventListener('popstate',function(){if(!stack.length)return;var p=stack.pop();ui.view=p.view;ui.id=p.id;ui.err='';ui.draft=null;sendNote=null;render();var m=document.querySelector('main');if(m)m.scrollTop=p.y;});
@@ -435,8 +568,42 @@ function searchMenu(){
 function tagMenu(){var t=allTags(inScope);if(ui.tag&&!t.some(function(x){return x[0]===ui.tag;}))t.push([ui.tag,0]);return opt('','Any tag',ui.tag)+t.map(function(x){return opt(x[0],x[0]+' ('+x[1]+')',ui.tag);}).join('');}
 function allTags(only){var c={};A.forEach(function(a){if(only&&!only(a))return;a.tags.forEach(function(t){c[t]=(c[t]||0)+1;});});return Object.keys(c).sort(function(x,y){return x.localeCompare(y);}).map(function(t){return [t,c[t]];});}
 function visible(){
-  var out=[];A.forEach(function(a){if(inScope(a)&&(ui.show!=='new'||!a.seen)&&(!ui.tag||a.tags.indexOf(ui.tag)>=0))out.push(a);});
+  var out=[];A.forEach(function(a){if(inScope(a)&&(ui.show!=='new'||!a.seen)&&(!ui.tag||a.tags.indexOf(ui.tag)>=0)&&(!ui.find||found(a)))out.push(a);});
   return out.sort(function(x,y){return y.date<x.date?-1:y.date>x.date?1:y.found<x.found?-1:y.found>x.found?1:0;});
+}
+// What is being found, and the answers so far. An article is worked out again only when its text changes.
+var FOUND={key:'',ast:null,error:'',hits:new Map()};
+function setFind(q){ui.find=q.trim();ui.typed=ui.find;ui.limit=80;ticks.clear();}
+function findReady(){
+  var key=(ui.exact?'exact ':'stem ')+ui.find;if(FOUND.key===key)return;
+  FOUND={key:key,ast:null,error:'',hits:new Map()};
+  if(ui.find)try{FOUND.ast=readQuery(ui.find);}catch(e){if(!(e instanceof QueryError))throw e;FOUND.error=e.text;}
+}
+function partsOf(a){return [a.title,a.authors.map(function(x){return x.n;}).join(', '),hostName(a),a.abstract].map(function(t){return String(t||'');}).concat(a.tags);}
+// null if the article does not match. Otherwise {marks: for each part, the [start, end] pairs to mark, snip: for authors and abstract, the piece to show}.
+function found(a){
+  findReady();if(!FOUND.ast)return null;
+  var parts=partsOf(a),sig=parts.join('\n'),h=FOUND.hits.get(a.id);if(h&&h.sig===sig)return h.out;
+  var words=parts.map(function(t){return wordsOf(t,ui.exact);}),r=evaluate(FOUND.ast,words,ui.exact),out=null;
+  if(r){
+    out={marks:[],snip:{}};
+    r.forEach(function(l,i){
+      var w=words[i],m=[];l.map(function(q){return [w[q[0]].s,w[q[0]+q[1]-1].e];}).sort(function(x,y){return x[0]-y[0]||x[1]-y[1];}).forEach(function(x){var z=m[m.length-1];if(z&&x[0]<z[1])z[1]=Math.max(z[1],x[1]);else m.push(x);});
+      out.marks.push(m);if((i===1||i===3)&&l.length)out.snip[i]=bestPiece(w,l,parts[i].length);
+    });
+  }
+  FOUND.hits.set(a.id,{sig:sig,out:out});return out;
+}
+function bestPiece(w,l,end){   // the 30 words that hold most of the marked ones
+  var size=30,on=new Set(),best=0,most=-1,n=0,i;l.forEach(function(q){for(var k=0;k<q[1];k++)on.add(q[0]+k);});
+  for(i=0;i<w.length;i++){if(on.has(i))n++;if(i>=size&&on.has(i-size))n--;var from=Math.max(0,i-size+1);if(n>most){most=n;best=from;}}
+  var first=Math.min.apply(null,Array.from(on).filter(function(k){return k>=best;})),start=Math.max(0,Math.min(best+(first-best>4&&best+size<w.length?first-best-4:0),w.length-size)),last=Math.min(w.length,start+size)-1;
+  return [start?w[start].s:0,last===w.length-1?end:w[last].e];
+}
+function marked(text,m,piece){
+  text=String(text||'');var at=piece?piece[0]:0,end=piece?piece[1]:text.length,h=at?'\u2026 ':'';
+  (m||[]).forEach(function(x){if(x[1]<=at||x[0]>=end)return;var s=Math.max(x[0],at),e=Math.min(x[1],end);h+=esc(text.slice(at,s))+'<mark>'+esc(text.slice(s,e))+'</mark>';at=e;});
+  return h+esc(text.slice(at,end))+(end<text.length?' \u2026':'');
 }
 function exportList(){return ui.exp.map(function(i){return A.get(i);}).filter(Boolean);}
 function countNew(){var n=0;A.forEach(function(a){if(!a.seen&&!a.sent&&!a.pass)n++;});return n;}
@@ -445,7 +612,7 @@ function sentText(a){return a.sent?'<span class="sent">'+(a.sent.how==='email'?'
 // Above the cards: how many there are now, with the current filters. Worked out each time, so it follows every change.
 function countLine(n,count){
   if(!count)return msg(n);
-  var id=archiveId(),total=plural(count,'article')+(id===null?'':' in '+archiveName(id))+'.';return n&&n.plain?msg({text:n.text+' '+total}):msg(n)+msg({text:total});
+  var id=archiveId(),total=plural(count,'article')+(id===null?'':' in '+archiveName(id))+(ui.find?' matching '+ui.find:'')+'.';return n&&n.plain?msg({text:n.text+' '+total}):msg(n)+msg({text:total});
 }
 function msg(n){if(!n)return '';var box='<div class="msg'+(n.bad?' bad':n.good?' good':'')+'" role="status"'+(n.swipe?' data-card="note"':'')+'>'+esc(n.text)+'</div>';return n.swipe?'<div class="swipe note">'+box+'</div>':box;}
 function header(title,sub,right){return '<div class="bar">'+(ui.view==='list'?'':'<button class="back" data-do="back" aria-label="Back">\u2190</button>')+'<h1>'+esc(title)+(sub?'<small>'+esc(sub)+'</small>':'')+'</h1>'+(right||'')+'</div>';}
@@ -457,18 +624,32 @@ V.list=function(){
   if(!S.length&&!A.size)return h+'<main>'+warnings()+'<div class="empty"><b>No searches yet</b>Add a search. From today on, OAM shows you new articles that match it.<button class="main wide" data-do="add">Add a search</button></div></main>';
   h+='<div class="filters"><select data-set="search" aria-label="Search">'+searchMenu()+'</select>'+
     '<select data-set="show" aria-label="Show">'+opt('all','All',ui.show)+opt('new','New ('+n+')',ui.show)+'</select>'+
-    '<select data-set="tag" aria-label="Tag">'+tagMenu()+'</select></div><main>'+warnings()+countLine(note,list.length);
-  h+=list.slice(0,ui.limit).map(function(a){var on=ticks.has(a.id);
-    return '<div class="swipe"><div class="card'+(a.seen?' seen':'')+(on?' on':'')+'" data-card="'+esc(a.id)+'"><label><input type="checkbox" data-tick="'+esc(a.id)+'"'+(on?' checked':'')+' aria-label="Tick '+esc(a.title)+'"></label><button class="open" data-do="open" data-id="'+esc(a.id)+'"><b>'+(a.seen?'':'<span class="new">NEW</span>')+esc(a.title)+'</b>'+
-      '<span class="meta">'+esc(who(a))+'</span><span class="meta">'+esc([hostName(a),niceDate(a.date)].filter(Boolean).join(' \u00b7 '))+(a.sent?' \u00b7 '+sentText(a):'')+'</span>'+
-      (a.tags.length?'<span class="tags">'+a.tags.map(function(t){return '<span class="tag">'+esc(t)+'</span>';}).join('')+'</span>':'')+'</button></div></div>';}).join('');
-  if(!list.length)h+='<div class="empty"><b>'+(checking?'Checking\u2026':'Nothing to show')+'</b>'+(checking?'':ui.tag||ui.search||ui.show==='new'?'No saved articles match these filters.':GONE.size||A.size?'You have no articles left here. OAM looks again each time you open it.':'No articles have been published since you set this up. OAM looks again each time you open it.')+'</div>';
+    '<select data-set="tag" aria-label="Tag">'+tagMenu()+'</select></div>'+finder()+'<main>'+warnings()+(FOUND.error&&ui.find?msg({bad:true,text:FOUND.error}):'')+(ui.find&&!FOUND.error?'<div class="links"><button data-do="matching" data-exact="0" aria-pressed="'+!ui.exact+'">Stemming</button>|<button data-do="matching" data-exact="1" aria-pressed="'+ui.exact+'">Exact</button></div>':'')+countLine(note,list.length)+(list.length?'<div class="links"><button data-do="tickall">Select all</button>|<button data-do="untick">Unselect all</button></div>':'');
+  h+=list.slice(0,ui.limit).map(function(a){var on=ticks.has(a.id),f=ui.find&&found(a),m=f?f.marks:[],all=a.authors.length<=3&&a.authors.length>0;
+    return '<div class="swipe"><div class="card'+(a.seen?' seen':'')+(on?' on':'')+'" data-card="'+esc(a.id)+'"><label><input type="checkbox" data-tick="'+esc(a.id)+'"'+(on?' checked':'')+' aria-label="Tick '+esc(a.title)+'"></label><button class="open" data-do="open" data-id="'+esc(a.id)+'"><b>'+(a.seen?'':'<span class="new">NEW</span>')+marked(a.title,m[0])+'</b>'+
+      '<span class="meta">'+(all?marked(who(a),m[1]):esc(who(a))+(f&&f.snip[1]?': '+marked(partsOf(a)[1],m[1],f.snip[1]):''))+'</span><span class="meta">'+[marked(hostName(a),m[2]),esc(niceDate(a.date))].filter(Boolean).join(' \u00b7 ')+(a.sent?' \u00b7 '+sentText(a):'')+'</span>'+
+      (a.tags.length?'<span class="tags">'+a.tags.map(function(t,i){return '<span class="tag">'+marked(t,m[4+i])+'</span>';}).join('')+'</span>':'')+(f&&f.snip[3]?'<span class="meta snip">'+marked(a.abstract,m[3],f.snip[3])+'</span>':'')+'</button></div></div>';}).join('');
+  if(!list.length&&!(ui.find&&FOUND.error))h+='<div class="empty"><b>'+(checking?'Checking\u2026':'Nothing to show')+'</b>'+(checking?'':ui.find?'No cards here match \u201c'+esc(ui.find)+'\u201d.':ui.tag||ui.search||ui.show==='new'?'No saved articles match these filters.':GONE.size||A.size?'You have no articles left here. OAM looks again each time you open it.':'No articles have been published since you set this up. OAM looks again each time you open it.')+'</div>';
   if(list.length>ui.limit)h+='<button class="wide" data-do="more">Show more ('+(list.length-ui.limit)+' left)</button>';
   if(n&&!ticks.size&&list.some(function(a){return !a.seen;}))h+='<button class="wide" data-do="allseen">Mark these as seen</button>';
   h+='</main><div class="foot">';
   if(ticks.size)h+='<button data-do="untick">Clear</button><button data-do="tagticked">Tag</button><button class="main" data-do="export">Export '+ticks.size+'</button>';
   else h+='<button data-do="searches">Searches</button>'+(fp?'<button class="pass" data-do="recall" aria-label="First pass: bring '+plural(fp,'article')+' back to the list">First pass ('+fp+')</button>':'')+(ui.tag&&list.length?'<button class="main" data-do="exporttag">Export all '+list.length+'</button>':'')+'<button class="'+(ui.tag&&list.length?'':'main')+'" data-do="check"'+(checking||!S.length?' disabled':'')+'>'+(checking?'Checking\u2026':'Check now')+'</button>';
   return h+'</div>';
+};
+function finder(){
+  return '<form class="finder" role="search"><div class="box"><input type="text" id="find" aria-label="Find in the list" placeholder="Find in the list" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="'+esc(ui.typed)+'"><button type="button" class="x" data-do="findclear" aria-label="Clear"'+(ui.typed||ui.find?'':' hidden')+'>\u00d7</button></div>'+
+    '<button type="submit" aria-label="Find"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button><button type="button" data-do="findhelp" aria-label="How to find">?</button></form>';
+}
+V.findhelp=function(){
+  var row=function(q,t){return '<dt class="q">'+esc(q)+'</dt><dd>'+esc(t)+'</dd>';};
+  return header('How to find')+'<main class="pad"><p>Finds words in the cards on show, by the same rules as PDFSearch. It looks in titles, authors, journals, abstracts and tags.</p>'+
+    '<h2>Words</h2><dl>'+row('pastoral power','both words, anywhere in the article')+row('"pastoral power"','the exact phrase')+row('leader*','any word that begins with leader')+'</dl>'+
+    '<h2>AND, OR, NOT</h2><dl>'+row('mentoring OR coaching','either word')+row('mentoring NOT coaching','the first without the second')+row('(mentoring OR coaching) AND internship','brackets group words')+'</dl>'+
+    '<h2>Near each other</h2><dl>'+row('pastoral w/5 power','with at most five words between them, in either order')+row('pastoral pre/5 power','the same, but pastoral comes first')+row('"pastoral power" w/20 foucault','a phrase can be near a word')+row('(mentor* OR coach*) w/10 teacher','any of the words in brackets, near teacher')+row('principal pre/3 leads pre/6 staff','a chain, in that order')+'</dl>'+
+    '<p class="hint">Words near each other, and phrases, must be in the same part: both in the abstract, say. Brackets beside w/ or pre/ can hold only words or phrases joined by OR.</p>'+
+    '<h2>Order of working</h2><p>w/ and pre/ first, then NOT, then AND, then OR. Use brackets to change it.</p>'+
+    '<h2>Stemming and Exact</h2><p>Stemming also finds other forms of a word: mentor finds mentors and mentoring. Exact finds only what you typed. Capitals, accents and punctuation never matter.</p></main>';
 };
 function warnings(){return storageBad?msg({bad:true,text:'This phone is not letting OAM save. New articles and tags may be lost when you close it. Check that the phone has free space.'}):'';}
 function tagPicker(has){
@@ -478,11 +659,11 @@ function tagPicker(has){
 }
 V.article=function(){
   var a=A.get(ui.id);if(!a)return header('Article')+'<main class="pad"><p>This article is no longer saved.</p></main>';
-  var bits=[hostName(a),a.volume&&(a.volume+(a.issue?'('+a.issue+')':'')),a.first&&(a.last&&a.last!==a.first?a.first+'\u2013'+a.last:a.first)].filter(Boolean).join(', ');
+  var f=ui.find&&found(a),m=f?f.marks:[],bits=[hostName(a),a.volume&&(a.volume+(a.issue?'('+a.issue+')':'')),a.first&&(a.last&&a.last!==a.first?a.first+'\u2013'+a.last:a.first)].filter(Boolean).join(', ');
   var link=a.doi?'https://doi.org/'+encodeURI(a.doi):a.link;
-  return header('Article')+'<main class="pad"><p class="title"><b>'+esc(a.title)+'</b></p><p>'+esc(a.authors.map(function(x){return x.n;}).join(', ')||'No author given')+'</p><p class="hint">'+esc(bits)+'<br>'+esc(niceDate(a.date))+' \u00b7 '+(a.type==='book-chapter'?'Book chapter':a.type==='review'?'Review':'Article')+(a.sent?' \u00b7 '+sentText(a):'')+'</p>'+
+  return header('Article')+'<main class="pad"><p class="title"><b>'+marked(a.title,m[0])+'</b></p><p>'+(marked(partsOf(a)[1],m[1])||'No author given')+'</p><p class="hint">'+esc(bits)+'<br>'+esc(niceDate(a.date))+' \u00b7 '+(a.type==='book-chapter'?'Book chapter':a.type==='review'?'Review':'Article')+(a.sent?' \u00b7 '+sentText(a):'')+'</p>'+
     (link?'<p><a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">'+(a.doi?'Open doi.org/'+esc(a.doi):'Open the article\u2019s page')+'</a></p>':'')+
-    '<h2>Tags</h2>'+tagPicker(function(t){return a.tags.indexOf(t)>=0;})+'<h2>Abstract</h2><p class="abs">'+esc(a.abstract||'OpenAlex has no abstract for this one.')+'</p></main>';
+    '<h2>Tags</h2>'+tagPicker(function(t){return a.tags.indexOf(t)>=0;})+'<h2>Abstract</h2><p class="abs">'+(marked(a.abstract,m[3])||'OpenAlex has no abstract for this one.')+'</p></main>';
 };
 V.tagticked=function(){
   var l=Array.from(ticks).map(function(i){return A.get(i);}).filter(Boolean);
@@ -507,7 +688,7 @@ V.edit=function(){
 };
 V.export=function(){
   var l=exportList(),f=l.length?buildFile(l):null,h=header('Export '+plural(l.length,'article'))+'<main class="pad">'+msg(sendNote),done=sendNote&&sendNote.good;
-  if(!done)h+='<button class="main wide" data-do="send"'+(sending||!l.length?' disabled':'')+'>'+(sending?'Sending\u2026':'Email to my university address')+'</button><button class="wide" data-do="savefile"'+(sending||!l.length?' disabled':'')+'>Save file</button><p class="hint">Makes one .enw file for Ibidem. Import it with the format set to EndNote. Tags arrive as keywords.</p>';
+  if(!done)h+='<button class="main wide" data-do="send"'+(sending||!l.length?' disabled':'')+'>'+(sending?'Sending\u2026':'Email to my university address')+'</button><button class="wide" data-do="savefile"'+(sending||!l.length?' disabled':'')+'>Save file</button><p class="hint">Makes one .enw file for Ibidem. Import it with the format set to EndNote. The name of the search and your tags arrive as keywords.</p>';
   else h+='<button class="main wide" data-do="back">Done</button>';
   if(f){
     if(f.names.length)h+='<h2>Names to check in Ibidem ('+f.names.length+')</h2><p class="hint">OpenAlex doesn\u2019t say which part is the surname, so these may be wrong.</p><ul class="plain">'+f.names.slice(0,60).map(function(n){return '<li><b>'+esc(n.to)+'</b> from '+esc(n.from)+'</li>';}).join('')+(f.names.length>60?'<li>and '+(f.names.length-60)+' more</li>':'')+'</ul>';
@@ -526,8 +707,10 @@ V.settings=function(){
 };
 function render(){
   var m=document.querySelector('main'),y=m?m.scrollTop:0,same=document.body.dataset.view===ui.view,keepVal=same&&ui.view!=='list'?Array.from(document.querySelectorAll('#app input[id],#app textarea[id]')).map(function(e){return [e.id,e.type==='checkbox'?e.checked:e.value];}):[];
+  var box=document.activeElement,sel=same&&box&&box.id==='find'?[box.selectionStart,box.selectionEnd]:null;   // someone may be typing when a check ends
   $('app').innerHTML=V[ui.view]();document.body.dataset.view=ui.view;
   keepVal.forEach(function(p){var e=$(p[0]);if(e){if(e.type==='checkbox')e.checked=p[1];else e.value=p[1];}});
+  if(sel&&$('find')){$('find').focus({preventScroll:true});$('find').setSelectionRange(sel[0],sel[1]);}
   if(same){var n=document.querySelector('main');if(n)n.scrollTop=y;}
 }
 
@@ -555,13 +738,17 @@ var DO={
   expandall:function(){S.forEach(function(s){ui.open.add(s.id);});render();},
   more:function(){ui.limit+=80;render();},
   undo:function(){undoDelete();render();},
+  findclear:function(){setFind('');render();$('find').focus();},
+  findhelp:function(){go('findhelp');},
+  matching:function(b){ui.exact=b.dataset.exact==='1';ui.limit=80;ticks.clear();render();},
   recall:function(){recallPass();render();},
   reset:async function(b){
     if(checking||sending||resetting)return;
     if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to reset';setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Reset';}},4000);return;}
     resetting=true;try{await resetToPoint();note={good:true,swipe:true,text:'Everything since your last Check now has been undone.'};}catch(e){note={bad:true,text:'The reset did not work: '+e.message};}
-    resetting=false;ui.tag='';ui.search='';ui.show='all';ui.limit=80;if(ui.view==='settings')back();else render();
+    resetting=false;setFind('');ui.tag='';ui.search='';ui.show='all';ui.limit=80;if(ui.view==='settings')back();else render();
   },
+  tickall:function(){visible().forEach(function(a){ticks.add(a.id);});render();},   // every card the filters show, those behind Show more too
   untick:function(){ticks.clear();render();},
   tagticked:function(){go('tagticked');},
   allseen:function(){var l=visible().filter(function(a){return !a.seen;});l.forEach(function(a){a.seen=true;});putArticles(l);render();},
@@ -593,7 +780,7 @@ var DO={
     ui.busy=false;if(ui.view!=='edit'||ui.draft!==d)return;
     if(d.id){var i=S.findIndex(function(x){return x.id===d.id;});if(i<0)return back();var later=d.since>S[i].since;S[i]=d;if(later)await dropBefore(d);}else{d.id=newId();S.push(d);}
     var k=POINT.searches.findIndex(function(x){return x.id===d.id;});POINT.searches.splice(k<0?POINT.searches.length:k,k<0?0:1,copy(d));await putMeta('point',POINT);
-    await putMeta('searches',S);ui.search=d.id;ui.show='all';ui.tag='';
+    await putMeta('searches',S);setFind('');ui.search=d.id;ui.show='all';ui.tag='';
     var steps=stack.length;stack=stack.slice(0,1);history.go(-steps);check(false);
   },
   export:function(){sendNote=null;go('export',{exp:visible().filter(function(a){return ticks.has(a.id);}).map(function(a){return a.id;}).concat(Array.from(ticks).filter(function(i){return A.has(i)&&!visible().some(function(a){return a.id===i;});}))});},
@@ -613,6 +800,8 @@ document.addEventListener('change',function(e){
   if(t.dataset.tick){if(t.checked)ticks.add(t.dataset.tick);else ticks.delete(t.dataset.tick);render();}
   else if(t.dataset.set){ui[t.dataset.set]=t.value;ui.limit=80;ticks.clear();render();document.querySelector('main').scrollTop=0;}
 });
+document.addEventListener('input',function(e){if(e.target.id==='find'){ui.typed=e.target.value;document.querySelector('.finder .x').hidden=!ui.typed&&!ui.find;}});
+document.addEventListener('submit',function(e){e.preventDefault();var b=$('find');if(!b)return;b.blur();setFind(b.value);render();document.querySelector('main').scrollTop=0;});
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id==='newtag'){e.preventDefault();addNewTag();}});
 
 /* ---------- swipe a card left: read, and deleted. Swipe it right: into First pass. The message after a reset is swiped away the same way. ---------- */

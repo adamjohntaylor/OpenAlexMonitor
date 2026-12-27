@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.7.0'","APP_VERSION='9.9.9'").replace("'v1.7.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.0.0'","APP_VERSION='9.9.9'").replace("'v2.0.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -242,6 +242,40 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('point');s.put('2026-12-27','day');s.put({articles:[]},'dayStart');}));const was=await look();await o.reload();await o.waitForSelector('.card');await calm();
   ok(await look()===was&&await o.evaluate(async()=>{const k=await tx('meta','readonly',s=>s.getAllKeys());return k.includes('point')&&!k.includes('day')&&!k.includes('dayStart');}),'update from 1.2.0 loses nothing');
   await c2.close();works=keep;}
+  // finding words in the list, against PDFSearch's own answers
+  {const cases=JSON.parse(fs.readFileSync(path.join(__dirname,'pdfsearch-cases.json'),'utf8'));
+  const wrong=await p.evaluate(c=>{const w=[];
+    for(const [x,y] of Object.entries(c.stems))if(wordsOf(x,false).map(z=>z.t).join()!==y)w.push(x);
+    for(const q of c.cases){let ast=null;try{ast=readQuery(q.q);}catch(e){if(!(e instanceof QueryError))throw e;}
+      if(!ast!==!!q.err){w.push(q.q);continue;}if(ast)for(const m of ['stem','exact'])if(c.docs.map((d,i)=>evaluate(ast,[wordsOf(d,m==='exact')],m==='exact')?i:-1).filter(i=>i>=0).join()!==q[m].join())w.push(m+' '+q.q);}
+    return w;},cases);
+  ok(cases.cases.length>200&&!wrong.length,'find gives PDFSearch\'s answers to '+cases.cases.length+' queries and '+Object.keys(cases.stems).length+' stems '+wrong.slice(0,5).join(' | '));
+  const c4=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,serviceWorkers:'block'});await c4.route('https://api.openalex.org/**',openalex);const o=await c4.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
+  const keep=works,ab=t=>{const x={};t.split(' ').forEach((w,i)=>{(x[w]=x[w]||[]).push(i);});return {abstract_inverted_index:x};},pad='Many words come first here so that the useful part of this abstract sits a long way down and the card has to show a piece of it rather than the beginning of it. ';
+  works=[work(41,'Pastoral care in schools',day(0),ab(pad+'We trace how power, once called pastoral, moves through Pédagogie & mentoring <b>today</b>.')),work(42,'Mentors and power',day(0),ab('Teachers were mentored. Nothing pastoral was seen in the many long years that followed.')),work(43,'Coaching internships',day(0),ab('A study of coaching.'))];
+  await o.goto(URL0);await o.waitForSelector('main');await o.tap('[data-do=add]');await o.fill('#swords','principal');await o.tap('[data-do=savesearch]');await o.waitForSelector('.card');await o.waitForFunction(()=>!checking);
+  const ids=()=>o.$$eval('.card',l=>l.map(x=>x.dataset.card).sort().join()),find=async q=>{await o.fill('#find',q);await o.press('#find','Enter');return ids();},text=()=>o.innerText('main'),marks=()=>o.$$eval('mark',l=>l.map(x=>x.innerText).join('|')),pic=async n=>{if(SHOTS)await o.screenshot({path:SHOTS+'/'+n+'.png'});};
+  await pic('18-find-empty');ok(!await o.isVisible('.finder .x')&&await ids()==='W41,W42,W43','find box empty: all cards');
+  ok(await find('pastoral w/5 power')==='W41'&&await marks()==='power|pastoral','near: right card, only the near words marked');ok(/1 article matching pastoral w\/5 power\./.test(await text()),'counter follows find');ok(/^… .*power, once called pastoral.* …?/m.test(await o.innerText('.snip')),'card shows the piece of the abstract');await pic('19-find-near');
+  ok(await o.evaluate(()=>document.activeElement.id!=='find'),'keyboard put away');ok(await o.evaluate(()=>document.documentElement.scrollWidth<=412&&document.querySelector('main').scrollWidth<=412),'no sideways scroll: find');
+  await o.tap('[data-do=open]');ok(await marks()==='power|pastoral'&&!await o.$('.abs b'),'article page marks them, text kept as text');await o.goBack();await o.waitForSelector('.card');ok(await o.inputValue('#find')==='pastoral w/5 power'&&await ids()==='W41','still there after reading one');
+  ok(await find('pastoral pre/5 power')==='','order respected');ok(/No cards here match/.test(await text()),'says when nothing matches');ok(await find('“pastoral care”')==='W41','phrase, with curly quotes from the phone');
+  ok(await find('pastoral pedagogie')==='W41','accents ignored');ok(await find('mentor')==='W41,W42','stemming');await o.tap('[data-exact="1"]');ok(await ids()==='','exact');await o.tap('[data-exact="0"]');ok(await ids()==='W41,W42','and back');
+  ok(await find('mentor NOT teacher')==='W41'&&await find('intern* OR care')==='W41,W43','NOT, OR and *');ok(await find('example')==='W41,W42,W43','finds authors');
+  ok(await find('pastoral w/5')===''&&/ends with w\/5/.test(await text())&&!/Nothing to show/.test(await text()),'a slip is explained');await pic('20-find-error');
+  await find('coaching');await o.tap('.card input');ok(/Export 1/.test(await o.innerText('.foot')),'found cards can be ticked');await o.tap('[data-do=findclear]');ok(await ids()==='W41,W42,W43'&&!await o.isVisible('.finder .x'),'x clears it');
+  await o.evaluate(()=>{setTag([A.get('W43')],'to read',true);render();});ok(await find('"to read"')==='W43'&&await marks()==='to read','finds tags');await o.tap('[data-do=findclear]');
+  await o.locator('#find').focus();await o.keyboard.type('pasto');await o.evaluate(()=>render());await o.keyboard.type('ral');ok(await o.inputValue('#find')==='pastoral','typing survives the list being redrawn');await o.tap('.finder [type=submit]');ok(await ids()==='W41,W42','the Find button works');
+  await o.evaluate(()=>passArticle('W43'));await o.evaluate(()=>{recallPass();render();});ok(await ids()==='W41,W42,W43','First pass brings cards back into view');
+  await o.tap('[data-do=tickall]');ok(await o.locator('.card.on').count()===3&&/Export 3/.test(await o.innerText('.foot')),'Select all');await o.tap('main [data-do=untick]');ok(!await o.locator('.card.on').count()&&/Check now/.test(await o.innerText('.foot')),'Unselect all');
+  await find('coaching');await o.tap('[data-do=tickall]');ok(await o.evaluate(()=>[...ticks].join())==='W43','Select all takes only the cards on show');await pic('22-select-all');await o.tap('[data-do=findclear]');ok(await o.evaluate(()=>!ticks.size),'and a new view starts unselected');
+  const K=()=>o.evaluate(()=>new TextDecoder('windows-1252').decode(buildFile([A.get('W43')]).bytes).split('\r\n').filter(l=>/^%K/.test(l)).join('|'));
+  await o.evaluate(()=>{S[0].name='My search';});ok(await K()==='%K My search|%K to read','the search\'s name is a keyword, with the tags');
+  await o.evaluate(()=>{S.push({id:'two',name:'One; two',words:'x',lang:'en',types:['article'],since:S[0].since});A.get('W43').searches.push('two');setTag([A.get('W43')],'my search',true);});ok(await K()==='%K My search|%K One, two|%K to read','two searches: both names; no repeats, no semicolon');
+  await o.evaluate(()=>{S.pop();A.get('W43').searches.pop();setTag([A.get('W43')],'my search',false);});
+  await o.tap('[data-do=findhelp]');ok(/pastoral pre\/5 power/.test(await text())&&await o.evaluate(()=>document.querySelector('main').scrollWidth<=412),'help page');await pic('21-find-help');await o.goBack();
+  await o.waitForSelector('.card');const ms=await o.evaluate(()=>{const base=A.get('W41');for(let i=0;i<3000;i++){const a=copy(base);a.id='X'+i;a.title+=' '+i;A.set(a.id,a);}setFind('pastoral w/5 power');const t=performance.now();render();return performance.now()-t;});ok(ms<3000,'3,000 articles in '+Math.round(ms)+' ms');
+  await c4.close();works=keep;}
   // a phone that shows less of the page than it reports
   {const c3=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,serviceWorkers:'block'});await c3.route('https://api.openalex.org/**',openalex);const o=await c3.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
   await o.addInitScript(()=>{window.__h=840;Object.defineProperty(VisualViewport.prototype,'height',{get(){return window.__h;}});});

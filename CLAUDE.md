@@ -4,8 +4,9 @@ A web app, installed from GitHub Pages, that shows new OpenAlex articles matchin
 
 ## Files
 - `index.html`: the whole app (styles, storage, OpenAlex, export, screens). `APP_VERSION` is near the top of the script.
-- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (for example `'v1.7.0'` and `'1.7.0'`). It ignores other sites, so OpenAlex and Google requests are never cached.
+- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (for example `'v2.0.0'` and `'2.0.0'`). It ignores other sites, so OpenAlex and Google requests are never cached.
 - `apps-script/Code.gs`, `apps-script/SETUP.md`: the email script the user runs in his Google account. `SCRIPT_VERSION` there and in `index.html` must match. Raise both only when he must paste new code, and tell him so.
+- `tests/pdfsearch-cases.json`: queries, stems and the answers PDFSearch itself gives, which the find box must match.
 - `tests/test.js`: `node tests/test.js [screenshot folder]`. Real Chrome at 412 x 915, made-up replies. Runs the real `Code.gs` with stand-ins for Google's services.
 
 ## Rules that are easy to break
@@ -18,6 +19,7 @@ A web app, installed from GitHub Pages, that shows new OpenAlex articles matchin
 - **Reset goes back to the last tap on Check now**, not to an automatic check. `POINT` (stored as `point`) is a copy of the articles, `deleted`, `undo` and searches, made by `makePoint()` at the tap and kept once OpenAlex answers. `addToPoint()` adds later finds, untouched, and saving a search adds it too, so `resetToPoint()` loses neither. Settings, the last check time and `pendingSend` are not reset. Any new kind of saved decision must be covered by it.
 - **Archive.** An article with `sent` set is archived. There is no separate store: `inScope()` keeps it out of the list, the counts and the tag menu, and shows it under "Name (Archive)". Deleting a search keeps its archived articles, under "Deleted searches (Archive)". Reset clears later `sent` marks, so those articles return to the list.
 - **First pass.** Swiping a card right sets `pass` on the article, which keeps it out of the list, the counts and the tag menu. As with the archive there is no separate store, so a card cannot be in two places. The First pass button (`recallPass()`) returns all of them, unmarked, and clears any filter that would hide one. `pass` is absent, not false, when unset. Archived cards cannot be swiped right, and `markSent()` removes `pass`. Deleting a search keeps its cards in First pass.
+- **Finding words in the list copies PDFSearch** (public repository `pdfsearch`: `app/query.py`, `app/search.py`, `app/ui/help.txt`). `readQuery()`, `wordsOf()`, `stem()` and `evaluate()` are a port, and an article stands in for a page. If PDFSearch's rules change, change these and make new cases. One known difference: `x NOT (a pre/5 b)` is right here, but PDFSearch 2.0.0 also drops pages where a and b are near in the other order. `ui.find` filters what the menus already show, is not saved, and is not a decision that Reset covers.
 - **The bottom bar must stay on screen.** On the user's phone the page can be taller than the part on show, so `fitApp()` sizes the app to `visualViewport`, as Bay13 does. Desktop Chrome does not show the fault, so do not go back to `100dvh` alone.
 - **"Sent" only when the script confirms it.** An unsent batch keeps its request id (`pendingSend`), and the script refuses to email the same id twice within six hours.
 
@@ -35,7 +37,7 @@ The user's Ibidem drops every record after the first when importing RIS, so the 
 - The last record ends with `%U https://eof.invalid/`, because Ibidem drops the last line of a file.
 - `%R` is a bare DOI. Page ranges use an en dash. No `%S`. Journal articles have no `%I`.
 - Bytes 0xAE and 0xAF open and close Nota Bene codes, so they are never written.
-- Tags go in `%K`, one per line. Ibidem separates keywords with `;`, so a tag cannot contain one.
+- `%K` lines: the name of each search that found the article, then its tags, one per line and without repeats (`keywordsOf()`). An article whose search was deleted has only its tags. Ibidem separates keywords with `;`, so a tag cannot contain one.
 - Titles keep the publisher's capitals.
 - Names: `lastFirst()` marks any it cannot be sure of, and the export screen lists them.
 
