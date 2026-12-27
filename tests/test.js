@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.2.0'","APP_VERSION='9.9.9'").replace("'v1.2.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.3.0'","APP_VERSION='9.9.9'").replace("'v1.3.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -147,27 +147,35 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   // deleting
   await tap('searches');await tap('delete');ok(await p.evaluate(()=>S.length)===1,'one tap does not delete');await tap('delete');ok(await p.evaluate(()=>S.length===0&&A.size===5&&[...A.values()].every(a=>a.tags.length)),'deleting keeps tagged articles');await p.goBack();
   await c.setOffline(true);await swipe('W2',-260);await c.setOffline(false);ok(!(await has('W2'))&&(await onPhone()).gone.join()==='W6,W7,W10,W11,W12,W13,W2','a tagged article can be swiped away, offline too');
-  // reset today: runs in its own window, with a clock that can be moved
-  {const keep=works;works=[work(21,'Old one',day(0)),work(22,'Old two',day(0))];
+  // reset, in its own window
+  {const keep=works;works=[work(21,'One',day(0)),work(22,'Two',day(0))];
   const c2=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,serviceWorkers:'block'});await c2.route('https://api.openalex.org/**',openalex);
-  const o=await c2.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));await o.clock.install({time:new Date()});await o.goto(URL0);await o.waitForSelector('main');
-  const T2=()=>o.innerText('#app'),tp=(d,x='')=>o.tap(`[data-do="${d}"]${x}`),calm=()=>o.waitForFunction(()=>!checking&&!ui.busy&&!resetting),state=()=>o.evaluate(async()=>JSON.stringify([[...A.values()].map(a=>[a.id,a.tags,a.seen,!!a.sent]).sort(),[...GONE],UNDO.map(a=>a.id)])),
-    saved=()=>o.evaluate(async()=>JSON.stringify([(await tx('articles','readonly',s=>s.getAll())).map(a=>[a.id,a.tags,a.seen,!!a.sent]).sort(),await tx('meta','readonly',s=>s.get('deleted')),(await tx('meta','readonly',s=>s.get('undo'))).map(a=>a.id)]));
-  const reset=async()=>{await tp('settings');await tp('reset');ok(await o.evaluate(()=>ui.view==='settings'),'one tap does not reset');if(SHOTS){await o.locator('[data-do=reset]').scrollIntoViewIfNeeded();await o.screenshot({path:SHOTS+'/11-reset.png'});}await tp('reset');await o.waitForFunction(()=>ui.view==='list'&&!resetting);};
-  await tp('add');await o.fill('#swords','principal');await tp('savesearch');await o.waitForSelector('.card');await calm();
-  await o.evaluate(()=>{setTag([A.get('W21')],'first day',true);return deleteArticle('W22');});await reset();
-  ok(/Today has been reset/.test(await T2())&&/Not checked yet/.test(await T2())&&await o.evaluate(()=>!A.size&&!GONE.size&&!UNDO.length&&S.length===1),'day one: all cleared, search kept');
-  await tp('check');await calm();ok(await o.evaluate(()=>A.size===2&&[...A.values()].every(a=>!a.seen&&!a.tags.length)),'check finds them all again, as new');
-  await o.evaluate(()=>{setTag([A.get('W21')],'first day',true);return deleteArticle('W22');});const before=await state(),last=await o.evaluate(()=>LAST);
-  await o.clock.setSystemTime(new Date(Date.now()+864e5));   // next day, app never closed
-  works.push(work(23,'Found on day two',day(0)));await tp('check');await calm();ok(await o.evaluate(()=>A.has('W23')),'day two finds one more');
-  await o.evaluate(async()=>{await setTag([...A.values()],'second day',true);await markSent([A.get('W21')],'file');await deleteArticle('W21');await deleteArticle('W23');});
-  await reset();ok(await state()===before&&await saved()===before&&await o.evaluate(()=>LAST)===last,'day two: back to the start of the day; day one\'s tag, deletion and undo kept');
-  await tp('check');await calm();ok(await o.evaluate(()=>A.has('W23')&&!A.get('W23').seen&&!A.has('W22')),'check again: today\'s returns as new, yesterday\'s deletion stays');
-  await o.reload();await o.waitForSelector('.card');await calm();await o.evaluate(()=>deleteArticle('W21'));await reset();ok(await state()===before,'works after a reload, and twice in a day');
-  // an update from 1.1.0, which kept no copy
-  await o.evaluate(async()=>{const old=Object.assign({},A.get('W21'),{id:'W30',found:new Date(Date.now()-3*864e5).toISOString()});await putArticles([old]);await tx('meta','readwrite',s=>{s.delete('day');s.delete('dayStart');s.delete('undo');});});
-  works=[];await o.reload();await o.waitForSelector('.card');await calm();await o.evaluate(()=>{A.get('W21').found=new Date().toISOString();});await reset();ok(await o.evaluate(()=>A.has('W30')&&!GONE.size),'first day after updating: older articles kept, deletions forgotten');
+  const o=await c2.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));await o.goto(URL0);await o.waitForSelector('main');
+  const T2=()=>o.innerText('#app'),tp=(d,x='')=>o.tap(`[data-do="${d}"]${x}`),calm=()=>o.waitForFunction(()=>!checking&&!ui.busy&&!resetting),
+    look=()=>o.evaluate(()=>JSON.stringify([[...A.values()].map(a=>[a.id,a.tags,a.seen,!!a.sent]).sort(),[...GONE].sort(),UNDO.map(a=>a.id),S.map(s=>s.name)])),
+    saved=()=>o.evaluate(async()=>{const m=k=>tx('meta','readonly',s=>s.get(k));return JSON.stringify([(await tx('articles','readonly',s=>s.getAll())).map(a=>[a.id,a.tags,a.seen,!!a.sent]).sort(),(await m('deleted')).sort(),(await m('undo')).map(a=>a.id),(await m('searches')).map(s=>s.name)]);}),
+    reset=async()=>{await tp('settings');await tp('reset');ok(await o.evaluate(()=>ui.view==='settings'),'one tap does not reset');if(SHOTS){await o.locator('[data-do=reset]').scrollIntoViewIfNeeded();await o.screenshot({path:SHOTS+'/11-reset.png'});}await tp('reset');await o.waitForFunction(()=>ui.view==='list'&&!resetting);ok(await o.locator('[data-do=check]').isEnabled(),'Check now is there after a reset');if(SHOTS)await o.screenshot({path:SHOTS+'/12-after-reset.png'});},
+    add=async(n,w)=>{await tp('add');await o.fill('#sname',n);await o.fill('#swords',w);await tp('savesearch');await o.waitForSelector('.card');await calm();};
+  await add('First','principal');await o.evaluate(()=>{setTag([A.get('W21')],'early',true);return deleteArticle('W22');});await reset();
+  ok(await look()===JSON.stringify([[['W21',[],false,false],['W22',[],false,false]],[],[],['First']]),'before any Check now: decisions go, articles and search stay');
+  // decisions made before the tap survive; those after it do not
+  await o.evaluate(()=>{setTag([A.get('W21')],'early',true);return deleteArticle('W22');});works.push(work(23,'Three',day(0)));await tp('check');await calm();
+  const at=JSON.stringify([[['W21',['early'],false,false],['W23',[],false,false]],['W22'],['W22'],['First']]);ok(await look()===at,'Check now keeps earlier decisions');
+  const act=()=>o.evaluate(async()=>{await setTag([...A.values()],'late',true);await markSent([A.get('W21')],'file');await deleteArticle('W21');await deleteArticle('W23');});
+  await act();await reset();ok(await look()===at&&await saved()===at&&/has been undone/.test(await T2()),'reset: exactly as it was at Check now, and saved');
+  // opening the app checks by itself: that must not move the point, nor lose what it finds
+  await act();works.push(work(24,'Four',day(0)));await o.reload();await o.waitForSelector('.card');await calm();await o.evaluate(()=>deleteArticle('W24'));await reset();
+  const at4=at.replace("['W23',","").replace('["W23",[],false,false]','["W23",[],false,false],["W24",[],false,false]');ok(await look()===at4&&await saved()===at4,'reopening the app does not move the point; what it found is kept as new');
+  await o.evaluate(()=>undoDelete());await reset();ok(await look()===at4,'an undo is reset too');
+  // a failed Check now leaves the point alone
+  await act();mode='down';await tp('check');await calm();mode='';await reset();ok(await look()===at4,'a Check now that failed does not move the point');
+  // searches
+  await tp('searches');await tp('delete');await tp('delete');await o.goBack();ok(await o.evaluate(()=>!S.length),'search deleted');await o.evaluate(()=>render());await reset();ok(await look()===at4,'reset brings back a deleted search and its articles');
+  await tp('searches');await add('Second','leader');await reset();ok(await o.evaluate(()=>S.map(s=>s.name).join())==='First,Second','a new search is not lost');
+  await tp('check');await calm();ok(/Nothing new/.test(await T2())&&await o.evaluate(()=>A.size===3),'and checking again works');
+  // update from 1.2.0
+  await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('point');s.put('2026-12-27','day');s.put({articles:[]},'dayStart');}));const was=await look();await o.reload();await o.waitForSelector('.card');await calm();
+  ok(await look()===was&&await o.evaluate(async()=>{const k=await tx('meta','readonly',s=>s.getAllKeys());return k.includes('point')&&!k.includes('day')&&!k.includes('dayStart');}),'update from 1.2.0 loses nothing');
   await c2.close();works=keep;}
   // update, and neighbours left alone
   served=true;await p.waitForTimeout(300);await tap('settings');ok(await p.evaluate(()=>document.querySelector('main button').dataset.do==='update'),'Check for update is at the top of Settings');await tap('update');await p.waitForFunction(()=>typeof APP_VERSION!=='undefined'&&APP_VERSION==='9.9.9',null,{timeout:15000}).catch(()=>{});ok(await p.evaluate(()=>APP_VERSION)==='9.9.9','Check for update brings the new version');

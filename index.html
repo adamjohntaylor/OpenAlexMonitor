@@ -80,7 +80,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1.2.0';
+var APP_VERSION='1.3.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -92,7 +92,7 @@ function $(id){return document.getElementById(id);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';';});}
 function plural(n,one,many){return n.toLocaleString('en-AU')+' '+(n===1?one:(many||one+'s'));}
 function newId(){var a=new Uint8Array(12);crypto.getRandomValues(a);return Array.from(a,function(b){return ('0'+b.toString(16)).slice(-2);}).join('');}
-function today(when){var d=when?new Date(when):new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);}
+function today(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);}
 var MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function niceDate(s){var p=/^(\d{4})-(\d\d)-(\d\d)/.exec(s||'');return p?Number(p[3])+' '+MON[p[2]-1]+' '+p[1]:'';}
 function niceTime(iso){var d=new Date(iso),h=d.getHours();return d.getDate()+' '+MON[d.getMonth()]+', '+(h%12||12)+':'+('0'+d.getMinutes()).slice(-2)+(h<12?' am':' pm');}
@@ -101,7 +101,7 @@ var decoder=document.createElement('textarea');
 function clean(s){decoder.innerHTML=String(s||'').replace(/<\/?[a-z][^<>]*>/gi,'').replace(/</g,'&lt;');return decoder.value.replace(/\s+/g,' ').trim();}
 
 /* ---------- storage: IndexedDB "oam-db" on this phone ---------- */
-var db=null,A=new Map(),GONE=new Set(),UNDO=[],DAY='',S=[],SET={apiKey:'',scriptUrl:'',passphrase:''},LAST=null,PENDING=null,storageBad=false;
+var db=null,A=new Map(),GONE=new Set(),UNDO=[],POINT=null,S=[],SET={apiKey:'',scriptUrl:'',passphrase:''},LAST=null,PENDING=null,storageBad=false;
 function openDb(){return new Promise(function(ok,no){
   var r=indexedDB.open('oam-db',1);
   r.onupgradeneeded=function(){r.result.createObjectStore('articles',{keyPath:'id'});r.result.createObjectStore('meta');};
@@ -124,19 +124,19 @@ function undoDelete(){
   var a=UNDO.pop();if(!a)return;GONE.delete(a.id);A.set(a.id,a);
   return saveDeleted(function(s){s.put(a);});
 }
-// Before anything changes on a new day, the list is copied as it stood. "Reset today" puts that copy back.
-function startDay(){
-  var now=today();if(!db||storageBad||DAY===now)return;
-  var first=!DAY,list=Array.from(A.values());DAY=now;
-  // The first copy ever made leaves out what today has already added. Deletions were not dated before this, so they count as today's.
-  if(first)list=list.filter(function(a){return today(a.found)<now;});
-  tx('meta','readwrite',function(s){s.put({articles:list,deleted:first?[]:Array.from(GONE),undo:first?[]:UNDO,last:LAST&&today(LAST)<now?LAST:null},'dayStart');s.put(now,'day');}).catch(saveFailed);
-}
-async function resetToday(){
-  startDay();var d=await tx('meta','readonly',function(s){return s.get('dayStart');});if(!d)return;
-  var live=new Set(S.map(function(s){return s.id;})),fits=function(a){a.searches=a.searches.filter(function(i){return live.has(i);});return a.searches.length||a.tags.length;};   // a search deleted today stays deleted
-  A=new Map(d.articles.filter(fits).map(function(a){return [a.id,a];}));GONE=new Set(d.deleted);UNDO=d.undo.filter(fits);LAST=d.last;ticks.clear();
-  await saveDeleted(function(s,m){s.clear();A.forEach(function(a){s.put(a);});m.put(LAST,'lastCheck');});
+// POINT is the list as it stood at the last tap on Check now. Reset goes back to it.
+// Later finds and new or edited searches are added to it, so a reset loses none of them.
+function copy(x){return JSON.parse(JSON.stringify(x));}
+function makePoint(){return {articles:new Map(Array.from(A.values()).map(function(a){return [a.id,copy(a)];})),deleted:Array.from(GONE),undo:copy(UNDO),searches:copy(S)};}
+function addToPoint(list){list.forEach(function(a){
+  if(POINT.deleted.indexOf(a.id)>=0)return;
+  var c=copy(a),p=POINT.articles.get(a.id);c.tags=p?p.tags:[];c.seen=p?p.seen:false;c.sent=p?p.sent:null;POINT.articles.set(a.id,c);
+});}
+async function resetToPoint(){
+  addToPoint(Array.from(A.values()).filter(function(a){return !POINT.articles.has(a.id);}));
+  S=copy(POINT.searches);GONE=new Set(POINT.deleted);UNDO=copy(POINT.undo);A=new Map();ticks.clear();
+  POINT.articles.forEach(function(a){A.set(a.id,copy(a));});
+  await saveDeleted(function(s,m){s.clear();A.forEach(function(a){s.put(a);});m.put(S,'searches');m.put(POINT,'point');});
 }
 async function loadAll(){
   db=await openDb();
@@ -147,7 +147,8 @@ async function loadAll(){
   SET=Object.assign(SET,await tx('meta','readonly',function(s){return s.get('settings');}));
   LAST=(await tx('meta','readonly',function(s){return s.get('lastCheck');}))||null;
   PENDING=(await tx('meta','readonly',function(s){return s.get('pendingSend');}))||null;
-  DAY=(await tx('meta','readonly',function(s){return s.get('day');}))||'';startDay();
+  POINT=(await tx('meta','readonly',function(s){return s.get('point');}))||null;
+  if(!POINT){POINT=makePoint();await tx('meta','readwrite',function(s){s.put(POINT,'point');s.delete('day');s.delete('dayStart');}).catch(saveFailed);}   // first run, or an update from 1.2.0 or earlier
   if(!(await tx('meta','readonly',function(s){return s.get('format');})))await putMeta('format',1);
 }
 
@@ -247,20 +248,22 @@ async function keep(s,results){
     if(old.searches.indexOf(s.id)<0)old.searches.push(s.id);
     if(JSON.stringify(old)!==before)changed.push(old);
   });
-  if(changed.length)await putArticles(changed);
+  if(changed.length){addToPoint(changed);await putArticles(changed);}
   return fresh;
 }
 var checking=false,resetting=false,note=null;
-async function check(quiet){
-  if(checking||resetting||!S.length)return;startDay();
+// "tapped" is true only for the Check now button, which sets the point that Reset goes back to.
+async function check(quiet,tapped){
+  if(checking||resetting||!S.length)return;
   if(navigator.onLine===false){note={bad:!quiet,text:'No connection. Your saved articles are still here.'};render();return;}
   checking=true;note=null;render();
-  var fresh=0,problems=[],done=0;
+  var fresh=0,problems=[],done=0,point=tapped?makePoint():null;
   for(var i=0;i<S.length;i++){
     var s=S[i];
     try{
       for(var page=1,total=1;page<=total;page++){
         var r=await getPage(s,page);
+        if(point){POINT=point;point=null;}   // only once OpenAlex has answered
         if(S.indexOf(s)<0)break;
         total=Math.min(MAX_PAGES,Math.ceil(((r.meta&&r.meta.count)||0)/100));
         fresh+=await keep(s,r.results||[]);
@@ -274,6 +277,7 @@ async function check(quiet){
       if(e.kind!=='bad')break;
     }
   }
+  await putMeta('point',POINT);
   if(done===S.length){LAST=new Date().toISOString();await putMeta('lastCheck',LAST);}
   else if(done||fresh)problems.push('The check did not finish. '+(fresh?plural(fresh,'new article')+' saved so far.':''));
   checking=false;
@@ -471,7 +475,7 @@ V.settings=function(){
     '<h2>Email</h2><label class="fld" for="u">Script address</label><input type="url" id="u" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/\u2026/exec" value="'+esc(SET.scriptUrl)+'">'+
     '<label class="fld" for="p">Passphrase</label><input type="password" id="p" autocomplete="off" value="'+esc(SET.passphrase)+'"><p class="hint">These stay on this phone.</p>'+
     '<button class="main wide" data-do="saveset">Save</button><button class="wide" data-do="testlink"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking\u2026':'Save and check the email link')+'</button>'+
-    '<h2>Today</h2><button class="danger wide" data-do="reset"'+(checking||sending?' disabled':'')+'>Reset today</button><p class="hint">Puts your list back to how it was at the start of today, so you can check again. Articles found today go, and so do today\u2019s tags, deletions, and read and sent marks. Searches and settings stay.</p></main>';
+    '<h2>Reset</h2><button class="danger wide" data-do="reset"'+(checking||sending?' disabled':'')+'>Reset</button><p class="hint">Undoes everything you have done since you last tapped Check now: tags, deletions, and read and sent marks. Deleted searches come back. New or edited searches, and settings, stay as they are.</p></main>';
 };
 function render(){
   var m=document.querySelector('main'),y=m?m.scrollTop:0,same=document.body.dataset.view===ui.view,keepVal=same&&ui.view!=='list'?Array.from(document.querySelectorAll('#app input[id],#app textarea[id]')).map(function(e){return [e.id,e.type==='checkbox'?e.checked:e.value];}):[];
@@ -496,16 +500,16 @@ function readSettings(){
 }
 var DO={
   back:back,
-  check:function(){check(false);},
+  check:function(){check(false,true);},
   settings:function(){sendNote=null;go('settings');},
   searches:function(){go('searches');},
   more:function(){ui.limit+=80;render();},
   undo:function(){undoDelete();render();},
   reset:async function(b){
     if(checking||sending||resetting)return;
-    if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to reset today';setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Reset today';}},4000);return;}
-    resetting=true;try{await resetToday();note={good:true,text:'Today has been reset. Tap Check now to look again.'};}catch(e){note={bad:true,text:'Today could not be reset: '+e.message};}
-    resetting=false;ui.tag='';ui.show='all';ui.limit=80;if(ui.view==='settings')back();else render();
+    if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to reset';setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Reset';}},4000);return;}
+    resetting=true;try{await resetToPoint();note={good:true,text:'Everything since your last Check now has been undone.'};}catch(e){note={bad:true,text:'The reset did not work: '+e.message};}
+    resetting=false;ui.tag='';ui.search='';ui.show='all';ui.limit=80;if(ui.view==='settings')back();else render();
   },
   untick:function(){ticks.clear();render();},
   tagticked:function(){go('tagticked');},
@@ -535,6 +539,7 @@ var DO={
     try{await validate(d);}catch(e){return fail(e instanceof Trouble?(e.kind==='offline'?'A search can only be saved when you are online, because OpenAlex checks it. '+e.text:e.text):e.message);}
     ui.busy=false;if(ui.view!=='edit'||ui.draft!==d)return;
     if(d.id){var i=S.findIndex(function(x){return x.id===d.id;});if(i<0)return back();d.since=S[i].since;S[i]=d;}else{d.id=newId();S.push(d);}
+    var k=POINT.searches.findIndex(function(x){return x.id===d.id;});POINT.searches.splice(k<0?POINT.searches.length:k,k<0?0:1,copy(d));await putMeta('point',POINT);
     await putMeta('searches',S);ui.search=d.id;ui.show='all';ui.tag='';
     var steps=stack.length;stack=stack.slice(0,1);history.go(-steps);check(false);
   },
@@ -598,11 +603,9 @@ function checkUpdate(){
 var hiddenAt=0;
 document.addEventListener('visibilitychange',function(){
   if(document.visibilityState==='hidden'){hiddenAt=Date.now();return;}
-  startDay();
   // Android keeps the app alive, so coming back after an hour counts as opening it.
   if(db&&hiddenAt&&Date.now()-hiddenAt>3600000)check(true);
 });
-document.addEventListener('pointerdown',startDay,true);   // in case the app is in use at midnight
 history.replaceState({n:0},'');
 loadAll().catch(function(){storageBad=true;}).then(function(){
   render();

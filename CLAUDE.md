@@ -4,18 +4,18 @@ A web app, installed from GitHub Pages, that shows new OpenAlex articles matchin
 
 ## Files
 - `index.html`: the whole app (styles, storage, OpenAlex, export, screens). `APP_VERSION` is near the top of the script.
-- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (for example `'v1.2.0'` and `'1.2.0'`). It ignores other sites, so OpenAlex and Google requests are never cached.
+- `sw.js`: offline copy of the app. `VERSION` must match `APP_VERSION` (for example `'v1.3.0'` and `'1.3.0'`). It ignores other sites, so OpenAlex and Google requests are never cached.
 - `apps-script/Code.gs`, `apps-script/SETUP.md`: the email script the user runs in his Google account. `SCRIPT_VERSION` there and in `index.html` must match. Raise both only when he must paste new code, and tell him so.
 - `tests/test.js`: `node tests/test.js [screenshot folder]`. Real Chrome at 412 x 915, made-up replies. Runs the real `Code.gs` with stand-ins for Google's services.
 
 ## Rules that are easy to break
 - **Public repository.** No email address, key, script address, passphrase, search or tag, in code, tests or pull requests.
 - **Shared browser storage.** All of the user's GitHub Pages apps share one origin. Every name starts with `oam-`, and nothing else is ever cleared.
-- **Never lose saved data.** IndexedDB `oam-db` version 1: store `articles` (key `id`), store `meta` (`searches`, `settings`, `lastCheck`, `pendingSend`, `deleted`, `undo`, `day`, `dayStart`, `format`). `format` is 1. A change of format needs a conversion and a test of it.
+- **Never lose saved data.** IndexedDB `oam-db` version 1: store `articles` (key `id`), store `meta` (`searches`, `settings`, `lastCheck`, `pendingSend`, `deleted`, `undo`, `point`, `format`). `format` is 1. A change of format needs a conversion and a test of it.
 - **The set-up date never changes.** `search.since` is the phone's local date when the search was made. Editing keeps it. Records dated before it are dropped even if OpenAlex returns them.
 - **Always ask for everything since set-up**, and compare IDs, so late arrivals are caught. `keep()` refreshes an article's details but never its `tags`, `seen` or `sent`.
 - **Deleted stays deleted.** Swiping a card left removes the article and adds its ID to `deleted` (`GONE` in the code), in one transaction. `keep()` and `putArticles()` skip those IDs, or the next check would bring the article back as new. The last three deleted articles are kept whole in `undo`; the undo button restores the newest with its tags and read state, and takes its ID out of `deleted`.
-- **Reset today.** `startDay()` copies the articles, `deleted`, `undo` and the last check time to `dayStart` before the first change of each local day. `resetToday()` puts them back. Searches, settings and `pendingSend` are not touched. Any new kind of saved decision must be added to both.
+- **Reset goes back to the last tap on Check now**, not to an automatic check. `POINT` (stored as `point`) is a copy of the articles, `deleted`, `undo` and searches, made by `makePoint()` at the tap and kept once OpenAlex answers. `addToPoint()` adds later finds, untouched, and saving a search adds it too, so `resetToPoint()` loses neither. Settings, the last check time and `pendingSend` are not reset. Any new kind of saved decision must be covered by it.
 - **"Sent" only when the script confirms it.** An unsent batch keeps its request id (`pendingSend`), and the script refuses to email the same id twice within six hours.
 
 ## OpenAlex
