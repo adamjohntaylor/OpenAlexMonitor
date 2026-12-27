@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 1.6.0**: The start date of a search can be changed on its Edit page.
 - **Version 1.5.0**: Searches start collapsed to their names on the Searches page. Tap one to open it, or use Collapse all and Expand all.
 - **Version 1.4.1**: Add a search is now at the top of the Searches page.
 - **Version 1.4.0**: Articles that have been emailed or saved to a file leave the list and collect in an archive for their search, named "Name (Archive)" in the search menu.

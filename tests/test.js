@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.5.0'","APP_VERSION='9.9.9'").replace("'v1.5.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.6.0'","APP_VERSION='9.9.9'").replace("'v1.6.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -156,7 +156,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   // editing keeps the date; long search is posted
   const since=await p.evaluate(()=>{S[0].since='2026-01-05';putMeta('searches',S);return S[0].since;});await tap('searches');await tap('expandall');await shot('10-searches');ok(await p.evaluate(()=>document.querySelector('main').firstElementChild.dataset.do==='add'&&document.querySelectorAll('[data-do=add]').length===1),'Add a search is at the top of Searches');await side('searches');await tap('edit');asked=[];
   await p.fill('#swords',Array.from({length:700},(_,i)=>'wellbeing'+i).join(' OR '));await tap('savesearch');await p.waitForSelector('.card');await settled();
-  ok(await p.evaluate(()=>S.length===1&&S[0].since)===since,'editing keeps the set-up date');const lq=asked.filter(a=>!a.validate).pop();ok(lq.method==='POST'&&lq.p.per_page===100,'long search sent as a post');ok(asked.every(a=>a.url.length<8190||a.validate),'no search address over the limit');
+  ok(await p.evaluate(()=>S.length===1&&S[0].since)===since,'editing the words keeps the start date');const lq=asked.filter(a=>!a.validate).pop();ok(lq.method==='POST'&&lq.p.per_page===100,'long search sent as a post');ok(asked.every(a=>a.url.length<8190||a.validate),'no search address over the limit');
   // many pages, and a check that stops half way
   await p.evaluate(()=>{S[0].words='principal';});big=250;mode='breaks';await tap('check');await settled();ok(/did not finish.*200 new/.test(await T('main')),'stopped half way: keeps what came');mode='';await tap('check');await settled();ok(await p.evaluate(()=>[...A.values()].filter(a=>/^Bulk/.test(a.title)).length)===250,'next check picks up the rest');ok(await cards()===80&&await count()===await p.evaluate(()=>visible().length)+' articles.','counter includes cards behind Show more');await tap('more');ok((await titles()).length===160,'long list opens in parts');big=0;
   // deleting
@@ -202,6 +202,18 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await tp('expandall');ok(await opened()===2,'Expand all');await o.locator('.fold').first().tap();ok(await opened()===1,'tapping again closes it');await tp('collapseall');ok(await opened()===0,'Collapse all');
   await tp('expandall');await o.locator('[data-do=edit]').first().tap();await o.goBack();await o.waitForSelector('.links');ok(await opened()===2,'coming back from Edit keeps them open');
   await o.goBack();await o.waitForSelector('[data-set=search]');await tp('searches');ok(await opened()===0,'collapsed again next time');await o.goBack();await o.waitForSelector('.card');
+  // changing a start date
+  works.push(work(26,'Five days old',day(-5)),work(27,'Ten days old',day(-10)));
+  const edit=async()=>{await tp('searches');await tp('expandall');await o.locator('[data-do=edit]').first().tap();},since=async d=>{await edit();await o.fill('#ssince',d);asked=[];await tp('savesearch');await calm();await o.waitForFunction(()=>ui.view==='list'||ui.err);await calm();},ids=()=>o.evaluate(()=>[...A.keys()].sort().join());
+  const first=await ids();await edit();ok(await o.inputValue('#ssince')===day(0),'Edit shows the start date');await o.locator('#ssince').scrollIntoViewIfNeeded();await pic('17-start-date');ok(await o.evaluate(()=>document.querySelector('main').scrollWidth<=412),'no sideways scroll: start date');await o.goBack();await o.goBack();await o.waitForSelector('[data-set=search]');
+  await since(day(1));ok(/cannot be in the future/.test(await T2())&&!asked.length,'future date refused');await o.goBack();await o.goBack();await o.waitForSelector('[data-set=search]');
+  await since('');ok(/Choose a start date/.test(await T2()),'blank date refused');await o.goBack();await o.goBack();await o.waitForSelector('[data-set=search]');ok(await o.evaluate(()=>S[0].since)===day(0),'refused dates change nothing');
+  await since(day(-5));ok(await ids()===first+',W26'&&asked.some(a=>!a.validate&&a.p.oql.startsWith('get works since '+day(-5))),'earlier date: finds that day, not the days before');
+  ok(await o.evaluate(()=>S[1].since)===day(0),'the other search keeps its date');
+  await since(day(0));ok(await ids()===first&&await o.evaluate(async()=>!(await tx('articles','readonly',s=>s.getAllKeys())).includes('W26')&&!GONE.has('W26')),'later date: older article taken out, not marked deleted');
+  await reset();ok(await ids()===first,'a reset does not bring it back');
+  await since(day(-5));await o.evaluate(()=>setTag([A.get('W26')],'keep me',true));await since(day(0));ok(await ids()===first+',W26'&&await o.evaluate(()=>A.get('W26').searches.length===1),'a tagged one stays');
+  await o.reload();await o.waitForSelector('.card');await calm();ok(await o.evaluate(()=>S[0].since)===day(0)&&await ids()===first+',W26','and all of it is saved');
   // update from 1.2.0
   await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('point');s.put('2026-12-27','day');s.put({articles:[]},'dayStart');}));const was=await look();await o.reload();await o.waitForSelector('.card');await calm();
   ok(await look()===was&&await o.evaluate(async()=>{const k=await tx('meta','readonly',s=>s.getAllKeys());return k.includes('point')&&!k.includes('day')&&!k.includes('dayStart');}),'update from 1.2.0 loses nothing');

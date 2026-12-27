@@ -62,7 +62,7 @@ h2{margin:22px 0 4px;font-size:1.05rem}h2:first-child{margin-top:0}
 .title{margin:0 0 8px;font-size:1.22rem;line-height:1.32;overflow-wrap:anywhere}
 .abs{white-space:pre-line;overflow-wrap:anywhere}
 .fld{display:block;margin:16px 0 4px;font-weight:600}
-input[type=text],input[type=url],input[type=password],textarea{width:100%;min-height:50px;padding:10px 12px;border:1.5px solid #7c879b;border-radius:10px;background:#fff}
+input[type=text],input[type=date],input[type=url],input[type=password],textarea{width:100%;min-height:50px;padding:10px 12px;border:1.5px solid #7c879b;border-radius:10px;background:#fff}
 textarea{min-height:130px;resize:vertical}
 .hint{margin:4px 0 0;font-size:.9rem;color:var(--mut);overflow-wrap:anywhere}
 .chk{display:flex;align-items:center;gap:12px;min-height:46px}.chk input{width:24px;height:24px;margin:0;accent-color:var(--navy)}
@@ -86,7 +86,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1.5.0';
+var APP_VERSION='1.6.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -138,6 +138,15 @@ function addToPoint(list){list.forEach(function(a){
   if(POINT.deleted.indexOf(a.id)>=0)return;
   var c=copy(a),p=POINT.articles.get(a.id);c.tags=p?p.tags:[];c.seen=p?p.seen:false;c.sent=p?p.sent:null;POINT.articles.set(a.id,c);
 });}
+// A search's start date has moved later: take out what it found from before then, unless tagged or archived.
+// Nothing is marked as deleted, so moving the date back finds them again.
+function dropBefore(s){
+  var trim=function(a){var i=a.searches.indexOf(s.id);if(i<0||a.date>=s.since||a.tags.length||a.sent)return false;a.searches.splice(i,1);return true;},gone=[],kept=[];
+  A.forEach(function(a){if(trim(a))(a.searches.length?kept:gone).push(a);});
+  gone.forEach(function(a){A.delete(a.id);ticks.delete(a.id);});
+  Array.from(POINT.articles.values()).forEach(function(a){if(trim(a)&&!a.searches.length)POINT.articles.delete(a.id);});
+  return Promise.all([putArticles(kept),dropArticles(gone.map(function(a){return a.id;}))]);
+}
 async function resetToPoint(){
   addToPoint(Array.from(A.values()).filter(function(a){return !POINT.articles.has(a.id);}));
   S=copy(POINT.searches);GONE=new Set(POINT.deleted);UNDO=copy(POINT.undo);A=new Map();ticks.clear();
@@ -480,7 +489,7 @@ V.edit=function(){
     '<p class="hint">Use AND, OR, NOT, brackets, and quotation marks for an exact phrase. princip* finds principal and principals. It looks in titles, abstracts and keywords.</p>'+
     '<span class="fld">Show</span>'+TYPES.map(function(t){return '<label class="chk"><input type="checkbox" data-type="'+t[0]+'"'+(d.types.indexOf(t[0])>=0?' checked':'')+'>'+t[1]+'</label>';}).join('')+
     '<label class="chk"><input type="checkbox" id="slang"'+(d.lang==='en'?' checked':'')+'>English only</label>'+
-    '<p class="hint">'+(d.id?'Set up on '+esc(niceDate(d.since))+'. Changing the words keeps this date.':'Only articles published from today, '+esc(niceDate(d.since))+', will appear.')+'</p>'+
+    (d.id?'<label class="fld" for="ssince">Start date</label><input type="date" id="ssince" max="'+today()+'" value="'+esc(d.since)+'"><p class="hint">Only articles published on or after this date appear. An earlier date looks for older articles. A later one takes older articles out of the list, except tagged and archived ones.</p>':'<p class="hint">Only articles published from today, '+esc(niceDate(d.since))+', will appear.</p>')+
     '<button class="main wide" data-do="savesearch"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking the words\u2026':'Save')+'</button></main>';
 };
 V.export=function(){
@@ -558,15 +567,17 @@ var DO={
   },
   savesearch:async function(){
     var d=ui.draft,c=checkWords($('swords').value);if(ui.busy)return;
-    d.name=$('sname').value.trim();d.words=$('swords').value;d.lang=$('slang').checked?'en':'';d.types=Array.from(document.querySelectorAll('[data-type]:checked')).map(function(e){return e.dataset.type;});
+    d.name=$('sname').value.trim();d.words=$('swords').value;d.lang=$('slang').checked?'en':'';if(d.id)d.since=$('ssince').value;d.types=Array.from(document.querySelectorAll('[data-type]:checked')).map(function(e){return e.dataset.type;});
     var fail=function(t){ui.err=t;ui.busy=false;render();document.querySelector('main').scrollTop=0;};
     if(c.error)return fail(c.error);
     if(!d.types.length)return fail('Tick at least one kind of article.');
+    if(!/^\d{4}-\d\d-\d\d$/.test(d.since)||d.since<'1500')return fail('Choose a start date.');
+    if(d.since>today())return fail('The start date cannot be in the future.');
     d.words=c.words;if(!d.name)d.name=c.words.replace(/["()]/g,'').slice(0,40);
     ui.err='';ui.busy=true;$('swords').value=d.words;$('sname').value=d.name;render();
     try{await validate(d);}catch(e){return fail(e instanceof Trouble?(e.kind==='offline'?'A search can only be saved when you are online, because OpenAlex checks it. '+e.text:e.text):e.message);}
     ui.busy=false;if(ui.view!=='edit'||ui.draft!==d)return;
-    if(d.id){var i=S.findIndex(function(x){return x.id===d.id;});if(i<0)return back();d.since=S[i].since;S[i]=d;}else{d.id=newId();S.push(d);}
+    if(d.id){var i=S.findIndex(function(x){return x.id===d.id;});if(i<0)return back();var later=d.since>S[i].since;S[i]=d;if(later)await dropBefore(d);}else{d.id=newId();S.push(d);}
     var k=POINT.searches.findIndex(function(x){return x.id===d.id;});POINT.searches.splice(k<0?POINT.searches.length:k,k<0?0:1,copy(d));await putMeta('point',POINT);
     await putMeta('searches',S);ui.search=d.id;ui.show='all';ui.tag='';
     var steps=stack.length;stack=stack.slice(0,1);history.go(-steps);check(false);
