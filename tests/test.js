@@ -43,7 +43,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.1.0'","APP_VERSION='1.2.0'").replace("'v1.1.0'","'v1.2.0'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='1.2.0'","APP_VERSION='9.9.9'").replace("'v1.2.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -95,6 +95,21 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   works.push(work(7,'Another late arrival',day(0)));await tap('check');await settled();ok(await has('W7'),'other new articles still arrive');
   await swipe('W7',-260,0,'touchEnd',null,150);await tap('searches');await p.waitForTimeout(300);ok(await p.evaluate(()=>ui.view)==='searches'&&!(await has('W7')),'a tap straight after a swipe works');await p.goBack();
   works.push(work(8,'One more arrival',day(0)));await tap('check');await settled();
+  // undo
+  works.push(work(10,'Undo A',day(0)),work(11,'Undo B',day(0)),work(12,'Undo C',day(0)),work(13,'Undo D',day(0)));await tap('check');await settled();
+  await p.evaluate(()=>{const a=A.get('W13');a.tags=['kept tag'];a.seen=true;putArticles([a]);});const undos=()=>p.locator('[data-do=undo]').count();
+  for(const i of [10,11,12,13])await swipe('W'+i,-260);
+  ok(await undos()===1&&(await p.innerText('[data-do=undo]')).trim()==='','undo button shows, symbol only');await shot('3c-undo');await side('list with undo');
+  const gap=await p.evaluate(()=>document.querySelector('.bar h1').getBoundingClientRect().height);ok(gap<50,'title still fits on one line');
+  await tap('undo');ok(await p.evaluate(()=>A.has('W13')&&A.get('W13').tags.join()==='kept tag'&&A.get('W13').seen&&!A.has('W12')),'undo brings back the newest first, tags and all');
+  await onPhone();   // lets the write finish
+  await p.reload();await p.waitForSelector('.card');await settled();ok(await undos()===1&&await has('W13'),'undo still there after a reload; restored article saved');
+  await tap('undo');await tap('undo');ok(await has('W12')&&await has('W11')&&await p.evaluate(()=>!A.get('W12').seen),'three undone, still NEW if it was');ok(await undos()===0&&!(await has('W10')),'the fourth cannot be undone; button gone');
+  await tap('check');await settled();ph=await onPhone();ok(/Nothing new/.test(await T('main'))&&!ph.ids.includes('W10')&&['W11','W12','W13'].every(i=>ph.ids.includes(i))&&ph.gone.join()==='W6,W7,W10','next check changes none of that');
+  await swipe('W11',-260);await p.evaluate(()=>{A.get('W12').searches=['other'];});await swipe('W12',-260);await swipe('W13',-260);
+  await p.evaluate(()=>{const real=S[0];S.push({id:'other',name:'Other',words:'x',lang:'en',types:['article'],since:real.since});});await tap('searches');await tap('delete','[data-id=other]');await tap('delete','[data-id=other]');await p.goBack();await p.waitForSelector('.card');
+  ok(await p.evaluate(()=>UNDO.map(a=>a.id).join())==='W11,W13','deleting a search clears its articles from undo');
+  await p.evaluate(()=>{UNDO=[];return putMeta('undo',UNDO);});await p.evaluate(()=>render());works=works.filter(w=>!/Undo/.test(w.display_name));
   // tag several, export
   for(const i of [2,3,4,5])await p.check(`[data-tick=W${i}]`);await shot('5-ticked');await tap('tagticked');await tap('tag','[data-tag="to read"]');ok(await p.evaluate(()=>['W2','W3','W4','W5'].every(i=>A.get(i).tags.includes('to read'))),'tag several at once');await shot('5b-tag-several');await p.goBack();
   await tap('export');await tap('send');await settled();ok(/Add the script address/.test(await T('main'))&&!mail.length,'email needs settings first');await p.goBack();
@@ -131,9 +146,31 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await p.evaluate(()=>{S[0].words='principal';});big=250;mode='breaks';await tap('check');await settled();ok(/did not finish.*200 new/.test(await T('main')),'stopped half way: keeps what came');mode='';await tap('check');await settled();ok(/50 new/.test(await T('main')),'next check picks up the rest');await tap('more');ok((await titles()).length===160,'long list opens in parts');big=0;
   // deleting
   await tap('searches');await tap('delete');ok(await p.evaluate(()=>S.length)===1,'one tap does not delete');await tap('delete');ok(await p.evaluate(()=>S.length===0&&A.size===5&&[...A.values()].every(a=>a.tags.length)),'deleting keeps tagged articles');await p.goBack();
-  await c.setOffline(true);await swipe('W2',-260);await c.setOffline(false);ok(!(await has('W2'))&&(await onPhone()).gone.join()==='W6,W7,W2','a tagged article can be swiped away, offline too');
+  await c.setOffline(true);await swipe('W2',-260);await c.setOffline(false);ok(!(await has('W2'))&&(await onPhone()).gone.join()==='W6,W7,W10,W11,W12,W13,W2','a tagged article can be swiped away, offline too');
+  // reset today: runs in its own window, with a clock that can be moved
+  {const keep=works;works=[work(21,'Old one',day(0)),work(22,'Old two',day(0))];
+  const c2=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,serviceWorkers:'block'});await c2.route('https://api.openalex.org/**',openalex);
+  const o=await c2.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));await o.clock.install({time:new Date()});await o.goto(URL0);await o.waitForSelector('main');
+  const T2=()=>o.innerText('#app'),tp=(d,x='')=>o.tap(`[data-do="${d}"]${x}`),calm=()=>o.waitForFunction(()=>!checking&&!ui.busy&&!resetting),state=()=>o.evaluate(async()=>JSON.stringify([[...A.values()].map(a=>[a.id,a.tags,a.seen,!!a.sent]).sort(),[...GONE],UNDO.map(a=>a.id)])),
+    saved=()=>o.evaluate(async()=>JSON.stringify([(await tx('articles','readonly',s=>s.getAll())).map(a=>[a.id,a.tags,a.seen,!!a.sent]).sort(),await tx('meta','readonly',s=>s.get('deleted')),(await tx('meta','readonly',s=>s.get('undo'))).map(a=>a.id)]));
+  const reset=async()=>{await tp('settings');await tp('reset');ok(await o.evaluate(()=>ui.view==='settings'),'one tap does not reset');if(SHOTS){await o.locator('[data-do=reset]').scrollIntoViewIfNeeded();await o.screenshot({path:SHOTS+'/11-reset.png'});}await tp('reset');await o.waitForFunction(()=>ui.view==='list'&&!resetting);};
+  await tp('add');await o.fill('#swords','principal');await tp('savesearch');await o.waitForSelector('.card');await calm();
+  await o.evaluate(()=>{setTag([A.get('W21')],'first day',true);return deleteArticle('W22');});await reset();
+  ok(/Today has been reset/.test(await T2())&&/Not checked yet/.test(await T2())&&await o.evaluate(()=>!A.size&&!GONE.size&&!UNDO.length&&S.length===1),'day one: all cleared, search kept');
+  await tp('check');await calm();ok(await o.evaluate(()=>A.size===2&&[...A.values()].every(a=>!a.seen&&!a.tags.length)),'check finds them all again, as new');
+  await o.evaluate(()=>{setTag([A.get('W21')],'first day',true);return deleteArticle('W22');});const before=await state(),last=await o.evaluate(()=>LAST);
+  await o.clock.setSystemTime(new Date(Date.now()+864e5));   // next day, app never closed
+  works.push(work(23,'Found on day two',day(0)));await tp('check');await calm();ok(await o.evaluate(()=>A.has('W23')),'day two finds one more');
+  await o.evaluate(async()=>{await setTag([...A.values()],'second day',true);await markSent([A.get('W21')],'file');await deleteArticle('W21');await deleteArticle('W23');});
+  await reset();ok(await state()===before&&await saved()===before&&await o.evaluate(()=>LAST)===last,'day two: back to the start of the day; day one\'s tag, deletion and undo kept');
+  await tp('check');await calm();ok(await o.evaluate(()=>A.has('W23')&&!A.get('W23').seen&&!A.has('W22')),'check again: today\'s returns as new, yesterday\'s deletion stays');
+  await o.reload();await o.waitForSelector('.card');await calm();await o.evaluate(()=>deleteArticle('W21'));await reset();ok(await state()===before,'works after a reload, and twice in a day');
+  // an update from 1.1.0, which kept no copy
+  await o.evaluate(async()=>{const old=Object.assign({},A.get('W21'),{id:'W30',found:new Date(Date.now()-3*864e5).toISOString()});await putArticles([old]);await tx('meta','readwrite',s=>{s.delete('day');s.delete('dayStart');s.delete('undo');});});
+  works=[];await o.reload();await o.waitForSelector('.card');await calm();await o.evaluate(()=>{A.get('W21').found=new Date().toISOString();});await reset();ok(await o.evaluate(()=>A.has('W30')&&!GONE.size),'first day after updating: older articles kept, deletions forgotten');
+  await c2.close();works=keep;}
   // update, and neighbours left alone
-  served=true;await p.waitForTimeout(300);await tap('settings');ok(await p.evaluate(()=>document.querySelector('main button').dataset.do==='update'),'Check for update is at the top of Settings');await tap('update');await p.waitForFunction(()=>typeof APP_VERSION!=='undefined'&&APP_VERSION==='1.2.0',null,{timeout:15000}).catch(()=>{});ok(await p.evaluate(()=>APP_VERSION)==='1.2.0','Check for update brings the new version');
-  await p.waitForTimeout(500);ok(await p.evaluate(async()=>A.size===4&&GONE.size===3&&localStorage.getItem('bay13')==='keep me'&&await caches.has('bay13-v51')&&(await caches.keys()).filter(k=>/^oam-/.test(k)).length===1&&(await indexedDB.databases()).every(d=>/^oam-/.test(d.name))),'articles and deletions kept through the update; Bay13\'s storage untouched');
+  served=true;await p.waitForTimeout(300);await tap('settings');ok(await p.evaluate(()=>document.querySelector('main button').dataset.do==='update'),'Check for update is at the top of Settings');await tap('update');await p.waitForFunction(()=>typeof APP_VERSION!=='undefined'&&APP_VERSION==='9.9.9',null,{timeout:15000}).catch(()=>{});ok(await p.evaluate(()=>APP_VERSION)==='9.9.9','Check for update brings the new version');
+  await p.waitForTimeout(500);ok(await p.evaluate(async()=>A.size===4&&GONE.size===7&&UNDO.length===1&&localStorage.getItem('bay13')==='keep me'&&await caches.has('bay13-v51')&&(await caches.keys()).filter(k=>/^oam-/.test(k)).length===1&&(await indexedDB.databases()).every(d=>/^oam-/.test(d.name))),'articles and deletions kept through the update; Bay13\'s storage untouched');
   console.log((n-bad)+' of '+n+' passed');await b.close();srv.close();process.exit(bad?1:0);
 })().catch(e=>{console.error(e);process.exit(1);});

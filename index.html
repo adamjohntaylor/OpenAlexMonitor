@@ -26,6 +26,7 @@ button.wide{display:block;width:100%;margin-top:12px}
 .bar h1{flex:1;min-width:0;margin:0;font-size:1.12rem;line-height:1.25}
 .bar small{display:block;font-weight:400;font-size:.82rem;color:#d5e0ef}
 .bar button{background:transparent;color:#fff;border-color:#ffffff70}
+.bar .undo{flex:none;width:48px;padding:0}.bar .undo svg{display:block;margin:auto}
 .bar .back{min-width:48px;padding:0;border:0;font-size:1.5rem;margin-left:-10px}
 .filters{flex:none;display:flex;gap:8px;padding:8px 10px;background:#fff;border-bottom:1px solid var(--line)}
 .filters select{flex:1;min-width:0;min-height:46px;padding:0 6px;border:1.5px solid #7c879b;border-radius:10px;background:#fff}
@@ -79,7 +80,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='1.1.0';
+var APP_VERSION='1.2.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -91,7 +92,7 @@ function $(id){return document.getElementById(id);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';';});}
 function plural(n,one,many){return n.toLocaleString('en-AU')+' '+(n===1?one:(many||one+'s'));}
 function newId(){var a=new Uint8Array(12);crypto.getRandomValues(a);return Array.from(a,function(b){return ('0'+b.toString(16)).slice(-2);}).join('');}
-function today(){var d=new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);}
+function today(when){var d=when?new Date(when):new Date();return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);}
 var MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function niceDate(s){var p=/^(\d{4})-(\d\d)-(\d\d)/.exec(s||'');return p?Number(p[3])+' '+MON[p[2]-1]+' '+p[1]:'';}
 function niceTime(iso){var d=new Date(iso),h=d.getHours();return d.getDate()+' '+MON[d.getMonth()]+', '+(h%12||12)+':'+('0'+d.getMinutes()).slice(-2)+(h<12?' am':' pm');}
@@ -100,7 +101,7 @@ var decoder=document.createElement('textarea');
 function clean(s){decoder.innerHTML=String(s||'').replace(/<\/?[a-z][^<>]*>/gi,'').replace(/</g,'&lt;');return decoder.value.replace(/\s+/g,' ').trim();}
 
 /* ---------- storage: IndexedDB "oam-db" on this phone ---------- */
-var db=null,A=new Map(),GONE=new Set(),S=[],SET={apiKey:'',scriptUrl:'',passphrase:''},LAST=null,PENDING=null,storageBad=false;
+var db=null,A=new Map(),GONE=new Set(),UNDO=[],DAY='',S=[],SET={apiKey:'',scriptUrl:'',passphrase:''},LAST=null,PENDING=null,storageBad=false;
 function openDb(){return new Promise(function(ok,no){
   var r=indexedDB.open('oam-db',1);
   r.onupgradeneeded=function(){r.result.createObjectStore('articles',{keyPath:'id'});r.result.createObjectStore('meta');};
@@ -111,18 +112,42 @@ function putMeta(k,v){return tx('meta','readwrite',function(s){s.put(v,k);}).cat
 function putArticles(list){return tx('articles','readwrite',function(s){list.forEach(function(a){if(!GONE.has(a.id))s.put(a);});}).catch(saveFailed);}
 function dropArticles(ids){return tx('articles','readwrite',function(s){ids.forEach(function(i){s.delete(i);});}).catch(saveFailed);}
 // The ID is remembered in the same step, because every check asks OpenAlex for the same articles again.
-function deleteForGood(id){
-  if(!A.has(id))return;A.delete(id);ticks.delete(id);GONE.add(id);
-  return new Promise(function(ok,no){var t=db.transaction(['articles','meta'],'readwrite');t.objectStore('articles').delete(id);t.objectStore('meta').put(Array.from(GONE),'deleted');t.oncomplete=ok;t.onerror=t.onabort=function(){no(t.error);};}).catch(saveFailed);
+// The last three deleted articles are kept whole, so that they can be put back.
+function saveDeleted(change){
+  return new Promise(function(ok,no){var t=db.transaction(['articles','meta'],'readwrite'),m=t.objectStore('meta');change(t.objectStore('articles'),m);m.put(Array.from(GONE),'deleted');m.put(UNDO,'undo');t.oncomplete=ok;t.onerror=t.onabort=function(){no(t.error);};}).catch(saveFailed);
+}
+function deleteArticle(id){
+  var a=A.get(id);if(!a)return;A.delete(id);ticks.delete(id);GONE.add(id);UNDO=UNDO.concat(a).slice(-3);
+  return saveDeleted(function(s){s.delete(id);});
+}
+function undoDelete(){
+  var a=UNDO.pop();if(!a)return;GONE.delete(a.id);A.set(a.id,a);
+  return saveDeleted(function(s){s.put(a);});
+}
+// Before anything changes on a new day, the list is copied as it stood. "Reset today" puts that copy back.
+function startDay(){
+  var now=today();if(!db||storageBad||DAY===now)return;
+  var first=!DAY,list=Array.from(A.values());DAY=now;
+  // The first copy ever made leaves out what today has already added. Deletions were not dated before this, so they count as today's.
+  if(first)list=list.filter(function(a){return today(a.found)<now;});
+  tx('meta','readwrite',function(s){s.put({articles:list,deleted:first?[]:Array.from(GONE),undo:first?[]:UNDO,last:LAST&&today(LAST)<now?LAST:null},'dayStart');s.put(now,'day');}).catch(saveFailed);
+}
+async function resetToday(){
+  startDay();var d=await tx('meta','readonly',function(s){return s.get('dayStart');});if(!d)return;
+  var live=new Set(S.map(function(s){return s.id;})),fits=function(a){a.searches=a.searches.filter(function(i){return live.has(i);});return a.searches.length||a.tags.length;};   // a search deleted today stays deleted
+  A=new Map(d.articles.filter(fits).map(function(a){return [a.id,a];}));GONE=new Set(d.deleted);UNDO=d.undo.filter(fits);LAST=d.last;ticks.clear();
+  await saveDeleted(function(s,m){s.clear();A.forEach(function(a){s.put(a);});m.put(LAST,'lastCheck');});
 }
 async function loadAll(){
   db=await openDb();
   (await tx('articles','readonly',function(s){return s.getAll();})).forEach(function(a){A.set(a.id,a);});
   S=(await tx('meta','readonly',function(s){return s.get('searches');}))||[];
   GONE=new Set((await tx('meta','readonly',function(s){return s.get('deleted');}))||[]);
+  UNDO=(await tx('meta','readonly',function(s){return s.get('undo');}))||[];
   SET=Object.assign(SET,await tx('meta','readonly',function(s){return s.get('settings');}));
   LAST=(await tx('meta','readonly',function(s){return s.get('lastCheck');}))||null;
   PENDING=(await tx('meta','readonly',function(s){return s.get('pendingSend');}))||null;
+  DAY=(await tx('meta','readonly',function(s){return s.get('day');}))||'';startDay();
   if(!(await tx('meta','readonly',function(s){return s.get('format');})))await putMeta('format',1);
 }
 
@@ -225,9 +250,9 @@ async function keep(s,results){
   if(changed.length)await putArticles(changed);
   return fresh;
 }
-var checking=false,note=null;
+var checking=false,resetting=false,note=null;
 async function check(quiet){
-  if(checking||!S.length)return;
+  if(checking||resetting||!S.length)return;startDay();
   if(navigator.onLine===false){note={bad:!quiet,text:'No connection. Your saved articles are still here.'};render();return;}
   checking=true;note=null;render();
   var fresh=0,problems=[],done=0;
@@ -380,7 +405,7 @@ function opt(v,t,sel){return '<option value="'+esc(v)+'"'+(v===sel?' selected':'
 
 var V={};
 V.list=function(){
-  var list=visible(),n=countNew(),h=header('Open Alex Monitor',checking?'Checking OpenAlex\u2026':LAST?'Checked '+niceTime(LAST):'Not checked yet','<button data-do="settings">Settings</button>');
+  var list=visible(),n=countNew(),h=header('Open Alex Monitor',checking?'Checking OpenAlex\u2026':LAST?'Checked '+niceTime(LAST):'Not checked yet',(UNDO.length?'<button class="undo" data-do="undo" aria-label="Undo delete"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4 3.5 8.5 8 13M4 8.5h10a5.5 5.5 0 0 1 0 11H8"/></svg></button>':'')+'<button data-do="settings">Settings</button>');
   if(!S.length&&!A.size)return h+'<main>'+warnings()+'<div class="empty"><b>No searches yet</b>Add a search. From today on, OAM shows you new articles that match it.<button class="main wide" data-do="add">Add a search</button></div></main>';
   h+='<div class="filters"><select data-set="search" aria-label="Search">'+opt('','All searches',ui.search)+S.map(function(s){return opt(s.id,s.name,ui.search);}).join('')+'</select>'+
     '<select data-set="show" aria-label="Show">'+opt('all','All',ui.show)+opt('new','New ('+n+')',ui.show)+'</select>'+
@@ -445,7 +470,8 @@ V.settings=function(){
   return header('Settings')+'<main class="pad">'+msg(sendNote)+'<h2>App</h2><p>Version '+APP_VERSION+'</p><button class="wide" data-do="update">Check for update</button><h2>OpenAlex</h2><label class="fld" for="k">API key</label><input type="password" id="k" autocomplete="off" value="'+esc(SET.apiKey)+'"><p class="hint">Free from openalex.org/settings/api-key.</p>'+
     '<h2>Email</h2><label class="fld" for="u">Script address</label><input type="url" id="u" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/\u2026/exec" value="'+esc(SET.scriptUrl)+'">'+
     '<label class="fld" for="p">Passphrase</label><input type="password" id="p" autocomplete="off" value="'+esc(SET.passphrase)+'"><p class="hint">These stay on this phone.</p>'+
-    '<button class="main wide" data-do="saveset">Save</button><button class="wide" data-do="testlink"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking\u2026':'Save and check the email link')+'</button></main>';
+    '<button class="main wide" data-do="saveset">Save</button><button class="wide" data-do="testlink"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking\u2026':'Save and check the email link')+'</button>'+
+    '<h2>Today</h2><button class="danger wide" data-do="reset"'+(checking||sending?' disabled':'')+'>Reset today</button><p class="hint">Puts your list back to how it was at the start of today, so you can check again. Articles found today go, and so do today\u2019s tags, deletions, and read and sent marks. Searches and settings stay.</p></main>';
 };
 function render(){
   var m=document.querySelector('main'),y=m?m.scrollTop:0,same=document.body.dataset.view===ui.view,keepVal=same&&ui.view!=='list'?Array.from(document.querySelectorAll('#app input[id],#app textarea[id]')).map(function(e){return [e.id,e.type==='checkbox'?e.checked:e.value];}):[];
@@ -474,6 +500,13 @@ var DO={
   settings:function(){sendNote=null;go('settings');},
   searches:function(){go('searches');},
   more:function(){ui.limit+=80;render();},
+  undo:function(){undoDelete();render();},
+  reset:async function(b){
+    if(checking||sending||resetting)return;
+    if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to reset today';setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Reset today';}},4000);return;}
+    resetting=true;try{await resetToday();note={good:true,text:'Today has been reset. Tap Check now to look again.'};}catch(e){note={bad:true,text:'Today could not be reset: '+e.message};}
+    resetting=false;ui.tag='';ui.show='all';ui.limit=80;if(ui.view==='settings')back();else render();
+  },
   untick:function(){ticks.clear();render();},
   tagticked:function(){go('tagticked');},
   allseen:function(){var l=visible().filter(function(a){return !a.seen;});l.forEach(function(a){a.seen=true;});putArticles(l);render();},
@@ -488,6 +521,7 @@ var DO={
     S=S.filter(function(x){return x!==s;});var gone=[],kept=[];
     A.forEach(function(a){var i=a.searches.indexOf(s.id);if(i<0)return;a.searches.splice(i,1);if(!a.searches.length&&!a.tags.length)gone.push(a.id);else kept.push(a);});
     gone.forEach(function(i){A.delete(i);ticks.delete(i);});if(ui.search===s.id)ui.search='';
+    UNDO=UNDO.filter(function(a){var i=a.searches.indexOf(s.id);if(i>=0)a.searches.splice(i,1);return i<0||a.searches.length||a.tags.length;});putMeta('undo',UNDO);
     putMeta('searches',S);putArticles(kept);dropArticles(gone);render();
   },
   savesearch:async function(){
@@ -528,7 +562,7 @@ var drag=null;
 function endDrag(e){
   if(!drag||e.pointerId!==drag.pid)return;var d=drag;drag=null;if(!d.on)return;
   d.card.classList.remove('drag');
-  if(e.type==='pointerup'&&d.far&&d.card.isConnected){d.card.style.transform='translateX(-101%)';setTimeout(function(){deleteForGood(d.id);render();},140);return;}
+  if(e.type==='pointerup'&&d.far&&d.card.isConnected){d.card.style.transform='translateX(-101%)';setTimeout(function(){deleteArticle(d.id);render();},140);return;}
   d.card.style.transform='';setTimeout(function(){d.card.parentNode.classList.remove('going','far');},140);
 }
 document.addEventListener('pointerdown',function(e){
@@ -564,9 +598,11 @@ function checkUpdate(){
 var hiddenAt=0;
 document.addEventListener('visibilitychange',function(){
   if(document.visibilityState==='hidden'){hiddenAt=Date.now();return;}
+  startDay();
   // Android keeps the app alive, so coming back after an hour counts as opening it.
   if(db&&hiddenAt&&Date.now()-hiddenAt>3600000)check(true);
 });
+document.addEventListener('pointerdown',startDay,true);   // in case the app is in use at midnight
 history.replaceState({n:0},'');
 loadAll().catch(function(){storageBad=true;}).then(function(){
   render();

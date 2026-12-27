@@ -1,4 +1,5 @@
 # Changelog
 
+- **Version 1.2.0**: An undo button at the top of the list puts back articles deleted by swiping, up to the last three. Reset today, in Settings, puts the list back to how it was at the start of the day.
 - **Version 1.1.0**: Swipe an article left in the list to mark it as read and delete it. It does not come back at the next check. Check for update is now at the top of Settings.
 - **Version 1**: First version. Saved searches, new articles, tags, offline reading, and `.enw` export for Ibidem by email or as a file.
