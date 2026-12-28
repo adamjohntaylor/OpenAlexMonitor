@@ -49,6 +49,7 @@ main.pad{padding:16px 16px 32px}
 .swipe.going{background:var(--mut)}.swipe.far{background:var(--bad)}
 .swipe.going::after{content:'Delete';position:absolute;right:18px;top:50%;transform:translateY(-50%);color:#fff;font-weight:700}
 .swipe.right.far{background:var(--good)}.swipe.right::after{content:attr(data-right);right:auto;left:18px}
+.swipe.going.many:not(.right)::after{content:attr(data-left)}
 .bar.stage{background:var(--good)}
 main.page{padding:0}.page .swipe{min-height:100%;margin:0;border-radius:0;display:flex}.page .swipe::after{position:fixed}
 .sheet{position:relative;z-index:1;flex:1;min-width:0;padding:12px 16px 32px;background:var(--bg);transition:transform .14s}.sheet,.sheet *{touch-action:pan-y}.sheet.drag{transition:none}.cue{margin:0 0 10px}
@@ -102,7 +103,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.5.0';
+var APP_VERSION='2.6.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -134,13 +135,20 @@ function putMeta(k,v){return tx('meta','readwrite',function(s){s.put(v,k);}).cat
 function putArticles(list){return tx('articles','readwrite',function(s){list.forEach(function(a){if(!GONE.has(a.id))s.put(a);});}).catch(saveFailed);}
 function dropArticles(ids){return tx('articles','readwrite',function(s){ids.forEach(function(i){s.delete(i);});}).catch(saveFailed);}
 // The ID is remembered in the same step, because every check asks OpenAlex for the same articles again.
-// The last three deleted articles are kept whole, so that they can be put back.
+// The last three deletions are kept whole, so that they can be put back. Articles swiped away together share a "batch"
+// in UNDO, and count as one deletion.
 function saveDeleted(change){
   return new Promise(function(ok,no){var t=db.transaction(['articles','meta'],'readwrite'),m=t.objectStore('meta');change(t.objectStore('articles'),m);m.put(Array.from(GONE),'deleted');m.put(UNDO,'undo');t.oncomplete=ok;t.onerror=t.onabort=function(){no(t.error);};}).catch(saveFailed);
 }
-function deleteArticle(id){
-  var a=A.get(id);if(!a)return;A.delete(id);ticks.delete(id);GONE.add(id);UNDO=UNDO.concat(a).slice(-3);
-  return saveDeleted(function(s){s.delete(id);});
+function deleteArticle(id){return deleteArticles([id]);}
+function deleteArticles(ids){
+  var l=ids.map(function(i){return A.get(i);}).filter(Boolean),b=l.length>1?newId():'';if(!l.length)return;
+  l.forEach(function(a){A.delete(a.id);ticks.delete(a.id);GONE.add(a.id);UNDO.push(b?Object.assign({},a,{batch:b}):a);});
+  var from=UNDO.length;for(var k=0;k<3&&from;k++)from=undoFrom(from);UNDO=UNDO.slice(from);
+  return saveDeleted(function(s){l.forEach(function(a){s.delete(a.id);});});
+}
+function undoFrom(end){   // where the deletion that ends just before "end" starts
+  var i=end-1,b=UNDO[i].batch;if(b)while(i&&UNDO[i-1].batch===b)i--;return i;
 }
 // Takes a whole archive off the phone. The IDs stay in GONE, so no check brings them back, and LOG keeps the numbers.
 // These are not put in UNDO, which holds only three. Reset brings them back, until the next tap on Check now.
@@ -167,8 +175,9 @@ function deleteSearch(s,all){
   return saveDeleted(function(t,m){gone.forEach(function(a){t.delete(a.id);});kept.forEach(function(a){t.put(a);});m.put(S,'searches');m.put(LOG,'log');});
 }
 function undoDelete(){
-  var a=UNDO.pop();if(!a)return;GONE.delete(a.id);A.set(a.id,a);
-  return saveDeleted(function(s){s.put(a);});
+  if(!UNDO.length)return;var l=UNDO.splice(undoFrom(UNDO.length));
+  l.forEach(function(a){delete a.batch;GONE.delete(a.id);A.set(a.id,a);});
+  return saveDeleted(function(s){l.forEach(function(a){s.put(a);});});
 }
 // LOG is the record behind the review numbers. For every article ever retrieved, deleted ones too, it has
 // {s: the searches that found it, d: its date, p: ever in First pass, q: ever in Second pass, x: ever exported}.
@@ -198,10 +207,11 @@ function reviewNumbers(id){
 var STAGES={first:{name:'First pass',is:function(a){return !a.sent&&a.pass===true;}},second:{name:'Second pass',is:function(a){return !a.sent&&a.pass===2;}}};
 function inStage(k,id){return Array.from(A.values()).filter(function(a){return STAGES[k].is(a)&&(!id||a.searches.indexOf(id)>=0);});}   // id: only that search
 function nextStage(a){return !a||a.sent||a.pass===2?'':a.pass?'Second pass':'First pass';}
-function passArticle(id){
-  var a=A.get(id),e;if(!nextStage(a))return;
-  e=logOf(id);e.p=true;if(a.pass){a.pass=2;e.q=true;}else a.pass=true;
-  ticks.delete(id);saveLog();return putArticles([a]);
+function passArticle(id){return passArticles([id]);}
+function passArticles(ids){
+  var l=ids.map(function(i){return A.get(i);}).filter(nextStage);if(!l.length)return;
+  l.forEach(function(a){var e=logOf(a.id);e.p=true;if(a.pass){a.pass=2;e.q=true;}else a.pass=true;ticks.delete(a.id);});
+  saveLog();return putArticles(l);
 }
 // POINT is the list as it stood at the last tap on Check now. Reset goes back to it.
 // Later finds and new or edited searches are added to it, so a reset loses none of them.
@@ -829,8 +839,8 @@ var DO={
   expandall:function(){S.forEach(function(s){ui.open.add(s.id);});ui.open.add('all');render();},
   more:function(){ui.limit+=80;render();},
   undo:function(){
-    var a=UNDO[UNDO.length-1];undoDelete();render();
-    if(a&&!inScope(a))toast('Put back in '+(a.sent?'the archive':a.pass?(a.pass===2?'Second pass':'First pass'):'the List'));
+    var a=UNDO[UNDO.length-1],n=a?UNDO.length-undoFrom(UNDO.length):0;undoDelete();render();
+    if(n>1||a&&!inScope(a))toast('Put back '+(n>1?plural(n,'article')+' ':'')+'in '+(a.sent?'the archive':a.pass?(a.pass===2?'Second pass':'First pass'):'the List'));
   },
   findclear:function(){setFind('');render();$('find').focus();},
   findhelp:function(){go('findhelp');},
@@ -913,16 +923,20 @@ document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id=
 function leaveFind(){var e=document.activeElement;if(e&&e.id==='find')e.blur();}
 document.addEventListener('click',function(e){if(!e.target.closest('.finder'))leaveFind();},true);
 var drag=null;
+// Swiping a ticked card does the same to every ticked card. Swiping one that is not ticked is for that one only.
+function swiped(id){return ui.view==='list'&&ticks.has(id)?Array.from(ticks).filter(function(i){return A.has(i);}):[id];}
+function eachCard(d,f){d.cards.forEach(function(c){f(c,c.parentNode);});}
 function endDrag(e){
-  if(!drag||e.pointerId!==drag.pid)return;var d=drag;drag=null;if(!d.on)return;
-  d.card.classList.remove('drag');
-  if(e.type==='pointerup'&&d.far&&d.card.isConnected){d.card.style.transform='translateX('+(d.right?101:-101)+'%)';setTimeout(function(){if(d.id==='note')note=null;else if(d.right)passArticle(d.id);else deleteArticle(d.id);
-    if(ui.view==='article'){toast(d.right?'Moved to Second pass':'Deleted');back();}else render();},140);return;}
-  d.card.style.transform='';setTimeout(function(){d.card.parentNode.classList.remove('going','far','right');},140);
+  if(!drag||e.pointerId!==drag.pid)return;var d=drag;drag=null;if(!d.on||d.held)return;
+  eachCard(d,function(c){c.classList.remove('drag');});
+  if(e.type==='pointerup'&&d.far&&d.card.isConnected){eachCard(d,function(c){c.style.transform='translateX('+(d.right?101:-101)+'%)';});setTimeout(function(){
+    var n=d.ids.length,to=d.right?nextStage(A.get(d.id)):'';if(d.id==='note')note=null;else if(d.right)passArticles(d.ids);else deleteArticles(d.ids);
+    if(ui.view==='article'){toast(d.right?'Moved to Second pass':'Deleted');back();}else{render();if(n>1)toast(d.right?'Moved '+plural(n,'article')+' to '+to:'Deleted '+plural(n,'article'));}},140);return;}
+  eachCard(d,function(c){c.style.transform='';});setTimeout(function(){eachCard(d,function(c,box){if(box)box.classList.remove('going','far','right','many');});},140);
 }
 document.addEventListener('pointerdown',function(e){
   var c=e.target.closest('[data-card]');if(!c||!e.isPrimary||e.pointerType==='mouse')return;
-  drag={pid:e.pointerId,id:c.dataset.card,card:c,x:e.clientX,y:e.clientY,on:false,far:false,right:false};
+  drag={pid:e.pointerId,id:c.dataset.card,card:c,x:e.clientX,y:e.clientY,on:false,far:false,right:false,ids:[],cards:[c]};
 });
 document.addEventListener('pointermove',function(e){
   if(!drag||e.pointerId!==drag.pid)return;if(!drag.card.isConnected){drag=null;return;}
@@ -931,10 +945,11 @@ document.addEventListener('pointermove',function(e){
   if(!drag.on){if(ui.view==='article'&&!window.getSelection().isCollapsed){drag=null;return;}   // words are being selected
     if(dy>10&&dy>=Math.abs(dx)){drag=null;return;}if(Math.abs(dx)<10)return;
     var a=A.get(drag.id);drag.on=true;leaveFind();if(dx>0&&!nextStage(a)){drag.held=true;return;}   // the reset message, archived cards and Second pass only go left
-    if(dx>0)box.dataset.right=nextStage(a);
-    drag.right=dx>0;box.classList.toggle('right',drag.right);drag.card.classList.add('drag');box.classList.add('going');}
-  if(drag.right)dx=-dx;drag.far=dx<-0.35*box.offsetWidth;box.classList.toggle('far',drag.far);   // red or green means letting go now does it
-  drag.card.style.transform='translateX('+(drag.right?-1:1)*Math.min(0,dx)+'px)';
+    drag.right=dx>0;drag.ids=swiped(drag.id);var n=drag.ids.length,on=new Set(drag.ids);
+    if(n>1)drag.cards=Array.from(document.querySelectorAll('main [data-card]')).filter(function(c){return on.has(c.dataset.card);});
+    eachCard(drag,function(c,b){if(drag.right)b.dataset.right=nextStage(a)+(n>1?' ('+n+')':'');else b.dataset.left='Delete ('+n+')';b.classList.toggle('many',n>1);b.classList.toggle('right',drag.right);c.classList.add('drag');b.classList.add('going');});}
+  if(drag.right)dx=-dx;drag.far=dx<-0.35*box.offsetWidth;   // red or green means letting go now does it
+  eachCard(drag,function(c,b){b.classList.toggle('far',drag.far);c.style.transform='translateX('+(drag.right?-1:1)*Math.min(0,dx)+'px)';});
 });
 // Without this Chrome sees a sideways fling, and ignores any tap in the next half second.
 document.addEventListener('touchmove',function(e){if(drag&&drag.on&&e.cancelable)e.preventDefault();},{passive:false});

@@ -349,6 +349,27 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await open('Two');ok(await passes()==='First pass (2)','another search: found by both counts in both, and an empty pass has no button');await open('Two (Archive)');ok(await passes()==='First pass (2)','an archive counts as its search');await o.tap('[data-stage=first]');ok(await cards()===2,'and opens the same');await o.goBack();await o.waitForSelector('[data-do=check]');
   await open('Three');ok(await passes()==='','a search with none in either');
   await c6.close();works=keep;}
+  // swiping several at once
+  {const c8=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,serviceWorkers:'block'});await c8.route('https://api.openalex.org/**',openalex);const o=await c8.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
+  const keep=works,calm=()=>o.waitForFunction(()=>!checking&&!ui.busy&&!resetting),shown=()=>o.$$eval('.card',e=>e.map(x=>x.dataset.card.slice(1)).sort().join()),tick=async l=>{for(const i of l)await o.check(`[data-tick=W${i}]`);},sw=(i,dx,during,end='touchEnd')=>swipe('W'+i,dx,0,end,during,400,o),said=()=>o.evaluate(()=>$('toast').textContent),
+    disk=()=>o.evaluate(async()=>JSON.stringify([(await tx('articles','readonly',s=>s.getAll())).map(a=>[a.id,a.pass||0,'batch' in a]).sort(),(await tx('meta','readonly',s=>s.get('deleted'))).sort()])),
+    label=()=>o.evaluate(()=>[...document.querySelectorAll('.swipe.far')].map(s=>getComputedStyle(s,'::after').content).join('|'));
+  works=[...Array(8)].map((_,i)=>work(701+i,'Several '+(i+1),day(0)));
+  await o.goto(URL0);await o.waitForSelector('main');await o.tap('[data-do=add]');await o.fill('#swords','principal');await o.tap('[data-do=savesearch]');await o.waitForSelector('.card');await calm();
+  await tick([701,702,703]);await sw(702,-60);ok(await o.locator('.card').count()===8&&await o.evaluate(()=>ticks.size===3&&!document.querySelector('.going,.many,.far')&&[...document.querySelectorAll('.card')].every(c=>!c.style.transform)),'short swipe: all spring back, still ticked');
+  await sw(702,-260,null,'touchCancel');ok(await o.locator('.card').count()===8,'interrupted: nothing deleted');
+  await sw(702,-260,async()=>{ok(await label()==='"Delete (3)"|"Delete (3)"|"Delete (3)"','all three slide, and say how many');if(SHOTS)await o.screenshot({path:SHOTS+'/28-swipe-many.png'});});
+  ok(await shown()==='704,705,706,707,708'&&await said()==='Deleted 3 articles'&&await o.evaluate(()=>!ticks.size&&GONE.size===3),'left on one ticked card deletes every ticked card');
+  await o.reload();await o.waitForSelector('.card');await calm();ok(await shown()==='704,705,706,707,708','and they stay deleted');
+  await o.tap('[data-do=undo]');ok((await shown()).split(',').length===8&&await said()==='Put back 3 articles in the List'&&!await o.locator('[data-do=undo]').count(),'one undo puts all three back');ok(!/true/.test(await disk())&&/,\[\]\]$/.test(await disk()),'saved as they were');
+  await tick([701,702]);await sw(705,-260);ok(!/705/.test(await shown())&&(await shown()).split(',').length===7&&await o.evaluate(()=>ticks.size===2),'a card that is not ticked goes alone, and the ticks stay');
+  await sw(701,260,async()=>ok(await label()==='"First pass (2)"|"First pass (2)"','right: says First pass and how many'));ok(await said()==='Moved 2 articles to First pass'&&await shown()==='703,704,706,707,708'&&await o.evaluate(()=>['W701','W702'].every(i=>A.get(i).pass===true&&LOG.get(i).p)),'right moves every ticked card to First pass');
+  await o.evaluate(()=>{ui.limit=2;render();});await o.tap('[data-do=tickall]');await sw(await o.evaluate(()=>+document.querySelector('.card').dataset.card.slice(1)),-260);ok(await said()==='Deleted 5 articles'&&await o.locator('.card').count()===0,'Select all, then left: those behind Show more too');
+  await o.tap('[data-stage=first]');await tick([701,702]);await sw(701,260);ok(await said()==='Moved 2 articles to Second pass'&&await o.evaluate(()=>inStage('second').length===2&&LOG.get('W702').q),'First pass to Second pass');
+  await o.evaluate(()=>{ui.stage='second';render();});await tick([701,702]);await sw(701,260);ok(await o.locator('.card').count()===2,'nothing further right');await sw(701,-260);ok(await o.locator('.card').count()===0,'left from Second pass');
+  await o.evaluate(()=>{for(const i of ['a','b'])UNDO.push({id:i,searches:[],tags:[],authors:[],title:i,date:'2026-01-01'});return deleteArticles([]);});ok(await o.evaluate(()=>UNDO.length===10),'(two old single entries added)');
+  await o.evaluate(()=>{A.set('c',{id:'c',searches:[],tags:[],authors:[],title:'c',date:'2026-01-01'});return deleteArticle('c');});ok(await o.evaluate(()=>UNDO.map(a=>a.id).join()==='a,b,c'),'only the last three deletions are kept, however many were in each');
+  await c8.close();works=keep;}
   // deleting a whole search
   {const c7=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,serviceWorkers:'block'});await c7.route('https://api.openalex.org/**',openalex);const o=await c7.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
   const keep=works,calm=()=>o.waitForFunction(()=>!checking&&!ui.busy&&!resetting),T7=()=>o.innerText('main'),nums=id=>o.evaluate(i=>{const n=reviewNumbers(i);return [n.retrieved,n.waiting,n.excluded,n.retained,n.exported].join();},id||''),
