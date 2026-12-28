@@ -36,6 +36,7 @@ button.wide{display:block;width:100%;margin-top:12px}button.wide.first{margin:0 
 .finder>button{flex:none;width:46px;min-height:46px;padding:0}.finder svg{display:block;margin:auto}
 .finder .x{position:absolute;right:0;top:0;width:44px;min-height:46px;padding:0;border:0;background:none;color:var(--mut);font-size:1.5rem;font-weight:400}.finder .x[hidden]{display:none}
 .secret{position:relative}.secret input{padding-right:52px}.secret .eye{position:absolute;right:1px;top:1px;width:48px;padding:0;border:0;background:none;color:var(--mut)}.eye svg{display:block;margin:auto}
+.about{line-height:1.35}.about h2{margin-top:14px}.about h2:first-child{margin-top:0}.about p{margin:0}
 mark{padding:0 1px;border-radius:3px;background:#ffe08a;color:inherit}
 .snip{margin-top:6px;color:var(--ink)}
 .links [aria-pressed=true]{color:var(--ink);text-decoration:none;font-weight:700}
@@ -92,7 +93,7 @@ textarea{min-height:130px;resize:vertical}
 .fold span{flex:1;min-width:0}.fold svg{flex:none;color:var(--mut)}.fold[aria-expanded=true] svg{transform:rotate(180deg)}
 .arch{margin:0 0 10px}.arch button{flex:1}
 .item .row{margin-top:10px}.item .row button{flex:1}
-ul.plain{margin:6px 0 0;padding-left:20px}ul.plain li{margin-bottom:4px;overflow-wrap:anywhere}
+ul.plain,ol.plain{margin:6px 0 0;padding-left:20px}ul.plain li,ol.plain li{margin-bottom:4px;overflow-wrap:anywhere}
 a{color:var(--navy2)}
 #toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);width:max-content;max-width:88%;padding:11px 16px;border-radius:12px;background:#131a24;color:#fff;opacity:0;pointer-events:none;transition:opacity .2s}
 #toast.on{opacity:1}
@@ -104,7 +105,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.8.0';
+var APP_VERSION='2.9.0';
 var SETUP_URL='https://github.com/adamjohntaylor/OpenAlexMonitor/blob/main/apps-script/SETUP.md';   // linked from Settings
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
@@ -698,7 +699,7 @@ function opt(v,t,sel){return '<option value="'+esc(v)+'"'+(v===sel?' selected':'
 
 var V={};
 V.list=function(){
-  var list=visible(),n=countNew(),st=ui.stage&&STAGES[ui.stage].name,h=header(st||'Open Alex Monitor',st?(ui.stage==='first'?'Swipe right for Second pass, left to delete':'Swipe left to delete'):checking?'Checking OpenAlex\u2026':LAST?'Checked '+niceTime(LAST):'Not checked yet',(UNDO.length?'<button class="undo" data-do="undo" aria-label="Undo delete"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4 3.5 8.5 8 13M4 8.5h10a5.5 5.5 0 0 1 0 11H8"/></svg></button>':'')+(st?'':'<button data-do="settings">Settings</button>'));
+  var list=visible(),n=countNew(),st=ui.stage&&STAGES[ui.stage].name,h=header(st||'Open Alex Monitor',st?(ui.stage==='first'?'Swipe right for Second pass, left to delete':'Swipe left to delete'):checking?'Checking OpenAlex\u2026':LAST?'Checked '+niceTime(LAST):'Not checked yet',(st?'':'<button class="undo" data-do="about" aria-label="About this app"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6M12 7.2v.1"/></svg></button>')+(UNDO.length?'<button class="undo" data-do="undo" aria-label="Undo delete"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4 3.5 8.5 8 13M4 8.5h10a5.5 5.5 0 0 1 0 11H8"/></svg></button>':'')+(st?'':'<button data-do="settings">Settings</button>'));
   if(!st&&!S.length&&!A.size)return h+'<main>'+warnings()+'<div class="empty"><b>No searches yet</b>Add a search. From today on, OAM shows you new articles that match it.<button class="main wide" data-do="add">Add a search</button></div></main>';
   h+='<div class="filters"><select data-set="search" aria-label="Search">'+searchMenu()+'</select>'+
     '<select data-set="show" aria-label="Show">'+opt('all','All',ui.show)+opt('new','New ('+n+')',ui.show)+'</select>'+
@@ -724,6 +725,16 @@ function finder(){
   return '<form class="finder" role="search"><div class="box"><input type="text" id="find" aria-label="Find in the list" placeholder="Find in the list" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="'+esc(ui.typed)+'"><button type="button" class="x" data-do="findclear" aria-label="Clear"'+(ui.typed||ui.find?'':' hidden')+'>\u00d7</button></div>'+
     '<button type="submit" aria-label="Find"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button><button type="button" data-do="findhelp" aria-label="How to find">?</button></form>';
 }
+V.about=function(){
+  return header('About this app')+'<main class="pad about"><h2>What it does</h2><p>Open Alex Monitor watches OpenAlex, a free index of the world\u2019s research, for new publications on your topics. You screen what it finds, then export it to Ibidem.</p>'+
+    '<h2>How it works</h2><ol class="plain"><li><b>Search.</b> Save a Boolean search. It finds work published on or after its start date, which is the day you made it unless you change it.</li>'+
+    '<li><b>Check.</b> OAM looks when you open it and when you tap Check now, not in between. It asks for everything since the start date each time, so papers that reach OpenAlex late are still caught.</li>'+
+    '<li><b>Screen.</b> Swipe a card left to delete it, or right to move it to First pass, then Second pass. Tick several cards to move them together. Add tags of your own.</li>'+
+    '<li><b>Export.</b> Tick articles and tap Export to email them as an .enw file, or save the file. They then move to the search\u2019s archive.</li></ol>'+
+    '<h2>Good to know</h2><ul class="plain"><li>Undo brings back your last three deletions. Reset, in Settings, goes back to your last Check now.</li>'+
+    '<li>The Searches page counts what was found, excluded and kept, for a systematic review.</li>'+
+    '<li>Everything is stored on this phone, and saved articles can be read offline.</li></ul></main>';
+};
 V.findhelp=function(){
   var row=function(q,t){return '<dt class="q">'+esc(q)+'</dt><dd>'+esc(t)+'</dd>';};
   return header('How to find')+'<main class="pad"><p>Finds words in the cards on show, by the same rules as PDFSearch. It looks in titles, authors, journals, abstracts and tags.</p>'+
@@ -847,6 +858,7 @@ var DO={
     if(n>1||a&&!inScope(a))toast('Put back '+(n>1?plural(n,'article')+' ':'')+'in '+(a.sent?'the archive':a.pass?(a.pass===2?'Second pass':'First pass'):'the List'));
   },
   findclear:function(){setFind('');render();$('find').focus();},
+  about:function(){go('about');},
   findhelp:function(){go('findhelp');},
   matching:function(b){ui.exact=b.dataset.exact==='1';ui.limit=80;ticks.clear();render();},
   stage:function(b){ticks.clear();go('list',{stage:b.dataset.stage,search:chosenSearch(),show:'all',tag:'',limit:80,find:'',typed:'',exact:false});},

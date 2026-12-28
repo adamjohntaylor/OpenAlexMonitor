@@ -71,6 +71,10 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   ok(new URL(q.url).pathname==='/'&&/per_page=100/.test(q.url)&&!/api_key|created/.test(q.url),'root address, 100 a page');
   let t=await titles();ok(!t.some(x=>/day before/.test(x)),'dated the day before set-up: left out');ok(t.some(x=>/small schools: a three-year study & review/.test(x)),'dated the same day: kept, title tidied');ok(t.length===4,'four kept');ok(/Leading with Hope ·/.test(await T('main')),'list shows the book, not the series');
   await shot('3-articles');await side('list');
+  // the information page
+  const bar=()=>p.$$eval('.bar button',e=>e.map(x=>x.dataset.do).join());ok(await bar()==='about,settings','information button in the bar');
+  await tap('about');ok(/What it does[\s\S]*How it works/.test(await T('main')),'it opens the page about the app');await shot('3c-about');await side('about');
+  ok(await p.evaluate(()=>document.querySelector('main').lastElementChild.getBoundingClientRect().bottom<=840),'the page fits one phone screen');await p.goBack();await p.waitForSelector('.card');
   // late arrival; tags survive
   await p.tap('.card .open');await p.fill('#newtag','to read; chapter 2');await tap('newtag');await shot('4-article');await side('article');await p.goBack();await p.waitForSelector('.card');
   works.push(work(6,'A late arrival',day(0)));await tap('check');await settled();
@@ -104,6 +108,8 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   const seen=[];for(const i of [10,11,12,13]){await swipe('W'+i,-260);seen.push(await count());}ok(seen.join('|')==='8 articles.|7 articles.|6 articles.|5 articles.','counter falls with each deletion');
   await p.selectOption('[data-set=tag]','chapter 2');ok(await cards()===1&&await said(),'counter follows a filter');await p.selectOption('[data-set=tag]','');
   ok(await undos()===1&&(await p.innerText('[data-do=undo]')).trim()==='','undo button shows, symbol only');await shot('3c-undo');await side('list with undo');
+  ok(await bar()==='about,undo,settings','information button sits between the heading and undo');
+  await p.setViewportSize({width:360,height:800});if(SHOTS)await shot('3d-narrow');ok(await p.evaluate(()=>[...document.querySelectorAll('.bar button')].every(b=>b.getBoundingClientRect().right<=360)),'all three fit a narrower phone');await p.setViewportSize({width:412,height:915});
   const gap=await p.evaluate(()=>document.querySelector('.bar h1').getBoundingClientRect().height);ok(gap<50,'title still fits on one line');
   await tap('undo');ok(await count()==='6 articles.','and rises with an undo');ok(await p.evaluate(()=>A.has('W13')&&A.get('W13').tags.join()==='kept tag'&&A.get('W13').seen&&!A.has('W12')),'undo brings back the newest first, tags and all');
   await onPhone();   // lets the write finish
