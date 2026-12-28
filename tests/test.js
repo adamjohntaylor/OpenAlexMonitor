@@ -117,7 +117,11 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   // tag several, export
   for(const i of [2,3,4,5])await p.check(`[data-tick=W${i}]`);await shot('5-ticked');await tap('tagticked');await tap('tag','[data-tag="to read"]');ok(await p.evaluate(()=>['W2','W3','W4','W5'].every(i=>A.get(i).tags.includes('to read'))),'tag several at once');await shot('5b-tag-several');await p.goBack();
   await tap('export');await tap('send');await settled();ok(/Add the script address/.test(await T('main'))&&!mail.length,'email needs settings first');await p.goBack();
-  await tap('settings');await p.fill('#u','https://example.com');await tap('saveset');ok(/Nothing was saved/.test(await T('main')),'wrong script address caught');
+  await tap('settings');const how=p.locator('main a',{hasText:'How to set up your Google script'}),href=await how.getAttribute('href');
+  ok(href.startsWith('https://github.com/adamjohntaylor/OpenAlexMonitor/blob/main/')&&fs.existsSync(path.join(ROOT,href.split('/blob/main/')[1])),'Settings links to the script instructions, and the file is there');
+  await c.route('https://github.com/**',r=>r.fulfill({status:200,contentType:'text/html',body:'steps'}));await p.fill('#p','half typed');
+  const [tab]=await Promise.all([c.waitForEvent('page'),how.tap()]);await tab.waitForLoadState();ok(tab.url()===href,'the link opens the instructions');await tab.close();ok(await p.inputValue('#p')==='half typed','what was being typed in Settings is still there');await p.fill('#p','');
+  await p.fill('#u','https://example.com');await tap('saveset');ok(/Nothing was saved/.test(await T('main')),'wrong script address caught');
   await p.fill('#k','test-key');await p.fill('#u','https://script.google.com/macros/s/TEST/exec');await p.fill('#p','wrong');await tap('testlink');await settled();ok(/does not match/.test(await T('main')),'wrong passphrase');
   await p.fill('#p',props.OAM_PASSPHRASE);scriptMode='old';await tap('testlink');await settled();ok(/older version/.test(await T('main')),'old script noticed');scriptMode='';
   await tap('testlink');await settled();ok(/link works/.test(await T('main'))&&!mail.length,'link check sends nothing');await shot('7-settings');await side('settings');await p.goBack();

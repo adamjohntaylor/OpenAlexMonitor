@@ -103,7 +103,8 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.6.0';
+var APP_VERSION='2.7.0';
+var SETUP_URL='https://github.com/adamjohntaylor/OpenAlexMonitor/blob/main/apps-script/SETUP.md';   // linked from Settings
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -801,7 +802,7 @@ V.export=function(){
 };
 V.settings=function(){
   return header('Settings')+'<main class="pad">'+msg(sendNote)+'<h2>App</h2><p>Version '+APP_VERSION+'</p><button class="wide" data-do="update">Check for update</button><h2>OpenAlex</h2><label class="fld" for="k">API key</label><input type="password" id="k" autocomplete="off" value="'+esc(SET.apiKey)+'"><p class="hint">Free from openalex.org/settings/api-key.</p>'+
-    '<h2>Email</h2><label class="fld" for="u">Script address</label><input type="url" id="u" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/\u2026/exec" value="'+esc(SET.scriptUrl)+'">'+
+    '<h2>Email</h2><p><a href="'+SETUP_URL+'" target="_blank" rel="noopener noreferrer">How to set up your Google script</a></p><label class="fld" for="u">Script address</label><input type="url" id="u" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/\u2026/exec" value="'+esc(SET.scriptUrl)+'">'+
     '<label class="fld" for="p">Passphrase</label><input type="password" id="p" autocomplete="off" value="'+esc(SET.passphrase)+'"><p class="hint">These stay on this phone.</p>'+
     '<button class="main wide" data-do="saveset">Save</button><button class="wide" data-do="testlink"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking\u2026':'Save and check the email link')+'</button>'+
     '<h2>Reset</h2><button class="danger wide" data-do="reset"'+(checking||sending?' disabled':'')+'>Reset</button><p class="hint">Undoes everything you have done since you last tapped Check now: tags, deletions, First and Second pass swipes, and read and sent marks. Deleted searches come back. New or edited searches, and settings, stay as they are.</p></main>';
