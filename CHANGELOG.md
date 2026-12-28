@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 2.8.0**: The Passphrase box in Settings has an eye. Tap it to show the passphrase, and again to hide it.
 - **Version 2.7.0**: Settings has a link, under Email, to the steps for setting up your Google script.
 - **Version 2.6.0**: Swiping a selected card does the same to every selected card: left deletes them all, right moves them all on. Undo puts back everything deleted in one swipe.
 - **Version 2.5.0**: Delete, on the Searches page, opens a page that shows what will go. Delete the search and everything in it, or delete the search and keep the articles already tagged or screened.

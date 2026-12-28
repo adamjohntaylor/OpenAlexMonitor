@@ -35,6 +35,7 @@ button.wide{display:block;width:100%;margin-top:12px}button.wide.first{margin:0 
 .finder .box{position:relative;flex:1;min-width:0}.finder input{min-height:46px;padding:8px 44px 8px 12px}
 .finder>button{flex:none;width:46px;min-height:46px;padding:0}.finder svg{display:block;margin:auto}
 .finder .x{position:absolute;right:0;top:0;width:44px;min-height:46px;padding:0;border:0;background:none;color:var(--mut);font-size:1.5rem;font-weight:400}.finder .x[hidden]{display:none}
+.secret{position:relative}.secret input{padding-right:52px}.secret .eye{position:absolute;right:1px;top:1px;width:48px;padding:0;border:0;background:none;color:var(--mut)}.eye svg{display:block;margin:auto}
 mark{padding:0 1px;border-radius:3px;background:#ffe08a;color:inherit}
 .snip{margin-top:6px;color:var(--ink)}
 .links [aria-pressed=true]{color:var(--ink);text-decoration:none;font-weight:700}
@@ -103,7 +104,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.7.0';
+var APP_VERSION='2.8.0';
 var SETUP_URL='https://github.com/adamjohntaylor/OpenAlexMonitor/blob/main/apps-script/SETUP.md';   // linked from Settings
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
@@ -622,12 +623,12 @@ async function saveFile(){
 function markSent(list,how){var at=new Date().toISOString();list.forEach(function(a){a.sent={at:at,how:how};delete a.pass;a.seen=true;logOf(a.id).x=true;});saveLog();return putArticles(list);}
 
 /* ---------- screens ---------- */
-var ui={view:'list',id:null,search:'',show:'all',tag:'',limit:80,exp:[],draft:null,err:'',busy:false,open:new Set(),stage:'',find:'',typed:'',exact:false},ticks=new Set(),stack=[];
+var ui={view:'list',id:null,search:'',show:'all',tag:'',limit:80,exp:[],draft:null,err:'',busy:false,open:new Set(),stage:'',find:'',typed:'',exact:false,eye:false},ticks=new Set(),stack=[];
 // ui.stage is '' for the List, or 'first' or 'second'. Each of those opens on the search chosen in the List, with no other filters, and leaving puts the List's back.
 function filters(){return {search:ui.search,show:ui.show,tag:ui.tag,limit:ui.limit,find:ui.find,typed:ui.typed,exact:ui.exact};}
-function go(view,more){var m=document.querySelector('main');stack.push({view:ui.view,id:ui.id,y:m?m.scrollTop:0,stage:ui.stage,filters:more&&more.stage?filters():null});history.pushState({n:stack.length},'');Object.assign(ui,{view:view,err:''},more);render();var n=document.querySelector('main');if(n)n.scrollTop=0;}
+function go(view,more){var m=document.querySelector('main');stack.push({view:ui.view,id:ui.id,y:m?m.scrollTop:0,stage:ui.stage,filters:more&&more.stage?filters():null});history.pushState({n:stack.length},'');Object.assign(ui,{view:view,err:'',eye:false},more);render();var n=document.querySelector('main');if(n)n.scrollTop=0;}
 function back(){if(stack.length)history.back();}
-window.addEventListener('popstate',function(){if(!stack.length)return;var p=stack.pop();ui.view=p.view;ui.id=p.id;ui.stage=p.stage;if(p.filters){Object.assign(ui,p.filters);ticks.clear();}ui.err='';ui.draft=null;sendNote=null;render();var m=document.querySelector('main');if(m)m.scrollTop=p.y;});
+window.addEventListener('popstate',function(){if(!stack.length)return;var p=stack.pop();ui.view=p.view;ui.id=p.id;ui.stage=p.stage;if(p.filters){Object.assign(ui,p.filters);ticks.clear();}ui.err='';ui.eye=false;ui.draft=null;sendNote=null;render();var m=document.querySelector('main');if(m)m.scrollTop=p.y;});
 // An article that has been emailed or saved to a file is archived: it leaves the list and shows only under
 // "Name (Archive)" in the search menu. ui.search is '' for all searches, a search's id, or 'archive:' and an id.
 function inArchive(a,id){return !!a.sent&&(id?a.searches.indexOf(id)>=0:!a.searches.length);}   // no id: its search was deleted
@@ -800,10 +801,12 @@ V.export=function(){
   }
   return h+'<h2>Articles</h2><ul class="plain">'+l.map(function(a){return '<li>'+esc(a.title)+'</li>';}).join('')+'</ul></main>';
 };
+// Closed eye: the passphrase is hidden. Open eye: it is on show.
+function eyeIcon(open){return '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(open?'<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>':'<path d="M2.5 9.5S6 15 12 15s9.5-5.5 9.5-5.5M12 15v3.5M6.7 13.5l-1.9 2.9M17.300 13.5l1.9 2.9"/>')+'</svg>';}
 V.settings=function(){
   return header('Settings')+'<main class="pad">'+msg(sendNote)+'<h2>App</h2><p>Version '+APP_VERSION+'</p><button class="wide" data-do="update">Check for update</button><h2>OpenAlex</h2><label class="fld" for="k">API key</label><input type="password" id="k" autocomplete="off" value="'+esc(SET.apiKey)+'"><p class="hint">Free from openalex.org/settings/api-key.</p>'+
     '<h2>Email</h2><p><a href="'+SETUP_URL+'" target="_blank" rel="noopener noreferrer">How to set up your Google script</a></p><label class="fld" for="u">Script address</label><input type="url" id="u" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/\u2026/exec" value="'+esc(SET.scriptUrl)+'">'+
-    '<label class="fld" for="p">Passphrase</label><input type="password" id="p" autocomplete="off" value="'+esc(SET.passphrase)+'"><p class="hint">These stay on this phone.</p>'+
+    '<label class="fld" for="p">Passphrase</label><div class="secret"><input type="'+(ui.eye?'text':'password')+'" id="p" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="'+esc(SET.passphrase)+'"><button type="button" class="eye" data-do="eye" aria-label="'+(ui.eye?'Hide':'Show')+' passphrase">'+eyeIcon(ui.eye)+'</button></div><p class="hint">These stay on this phone.</p>'+
     '<button class="main wide" data-do="saveset">Save</button><button class="wide" data-do="testlink"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking\u2026':'Save and check the email link')+'</button>'+
     '<h2>Reset</h2><button class="danger wide" data-do="reset"'+(checking||sending?' disabled':'')+'>Reset</button><p class="hint">Undoes everything you have done since you last tapped Check now: tags, deletions, First and Second pass swipes, and read and sent marks. Deleted searches come back. New or edited searches, and settings, stay as they are.</p></main>';
 };
@@ -900,6 +903,8 @@ var DO={
     if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';toast('Deletes '+plural(l.length,'article')+' from this phone. The review numbers stay.'+(two?' '+two+' will also go from the archive of another search.':''));setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Delete archive';}},4000);return;}
     var done=deleteArchive(l);ui.search=id;ui.show='all';ui.tag='';setFind('');render();await done;if(!storageBad)toast('Archive deleted: '+plural(l.length,'article')+'.');
   },
+  // Changed in place, so the cursor and the keyboard stay as they are.
+  eye:function(b){ui.eye=!ui.eye;$('p').type=ui.eye?'text':'password';b.innerHTML=eyeIcon(ui.eye);b.setAttribute('aria-label',(ui.eye?'Hide':'Show')+' passphrase');},
   saveset:function(){if(!readSettings())return;sendNote=null;render();toast('Saved');},
   testlink:async function(){
     if(ui.busy||!readSettings())return;ui.busy=true;sendNote=null;render();
@@ -908,6 +913,7 @@ var DO={
   },
   update:checkUpdate
 };
+document.addEventListener('mousedown',function(e){if(e.target.closest('.eye'))e.preventDefault();});   // keeps the keyboard up
 document.addEventListener('click',function(e){var b=e.target.closest('[data-do]');if(b&&!b.disabled)DO[b.dataset.do](b);});
 document.addEventListener('change',function(e){
   var t=e.target;
