@@ -102,7 +102,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.3.0';
+var APP_VERSION='2.4.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -178,7 +178,7 @@ function reviewNumbers(id){
 // Screening goes List, First pass, Second pass. Swiping right moves an article on by one. The mark on the article is the
 // whole store (pass: absent, true for First pass, 2 for Second pass), so an article is only ever in one of them.
 var STAGES={first:{name:'First pass',is:function(a){return !a.sent&&a.pass===true;}},second:{name:'Second pass',is:function(a){return !a.sent&&a.pass===2;}}};
-function inStage(k){return Array.from(A.values()).filter(STAGES[k].is);}
+function inStage(k,id){return Array.from(A.values()).filter(function(a){return STAGES[k].is(a)&&(!id||a.searches.indexOf(id)>=0);});}   // id: only that search
 function nextStage(a){return !a||a.sent||a.pass===2?'':a.pass?'Second pass':'First pass';}
 function passArticle(id){
   var a=A.get(id),e;if(!nextStage(a))return;
@@ -594,7 +594,7 @@ function markSent(list,how){var at=new Date().toISOString();list.forEach(functio
 
 /* ---------- screens ---------- */
 var ui={view:'list',id:null,search:'',show:'all',tag:'',limit:80,exp:[],draft:null,err:'',busy:false,open:new Set(),stage:'',find:'',typed:'',exact:false},ticks=new Set(),stack=[];
-// ui.stage is '' for the List, or 'first' or 'second'. Each of those opens with no filters, and leaving puts the List's back.
+// ui.stage is '' for the List, or 'first' or 'second'. Each of those opens on the search chosen in the List, with no other filters, and leaving puts the List's back.
 function filters(){return {search:ui.search,show:ui.show,tag:ui.tag,limit:ui.limit,find:ui.find,typed:ui.typed,exact:ui.exact};}
 function go(view,more){var m=document.querySelector('main');stack.push({view:ui.view,id:ui.id,y:m?m.scrollTop:0,stage:ui.stage,filters:more&&more.stage?filters():null});history.pushState({n:stack.length},'');Object.assign(ui,{view:view,err:''},more);render();var n=document.querySelector('main');if(n)n.scrollTop=0;}
 function back(){if(stack.length)history.back();}
@@ -602,6 +602,7 @@ window.addEventListener('popstate',function(){if(!stack.length)return;var p=stac
 // An article that has been emailed or saved to a file is archived: it leaves the list and shows only under
 // "Name (Archive)" in the search menu. ui.search is '' for all searches, a search's id, or 'archive:' and an id.
 function inArchive(a,id){return !!a.sent&&(id?a.searches.indexOf(id)>=0:!a.searches.length);}   // no id: its search was deleted
+function chosenSearch(){return ui.search.replace(/^archive:/,'');}   // '' for all searches; an open archive counts as its search
 function archiveId(){return /^archive:/.test(ui.search)?ui.search.slice(8):null;}
 function inScope(a){var id=archiveId();return id!==null?inArchive(a,id):(ui.stage?STAGES[ui.stage].is(a):!a.sent&&!a.pass)&&(!ui.search||a.searches.indexOf(ui.search)>=0);}
 function byDate(x,y){return y.date<x.date?-1:y.date>x.date?1:y.found<x.found?-1:y.found>x.found?1:0;}
@@ -682,7 +683,7 @@ V.list=function(){
   h+='</main><div class="foot">';
   if(ticks.size)h+='<button data-do="untick">Clear</button><button data-do="tagticked">Tag</button><button class="main" data-do="export">Export '+ticks.size+'</button>';
   else if(st)h+='<button class="main" data-do="back">Back to the List</button>';
-  else h+='<button data-do="searches">Searches</button>'+Object.keys(STAGES).map(function(k){var c=inStage(k).length;return c?'<button class="pass" data-do="stage" data-stage="'+k+'">'+STAGES[k].name+' ('+c+')</button>':'';}).join('')+(ui.tag&&list.length?'<button class="main" data-do="exporttag">Export all '+list.length+'</button>':'')+'<button class="'+(ui.tag&&list.length?'':'main')+'" data-do="check"'+(checking||!S.length?' disabled':'')+'>'+(checking?'Checking\u2026':'Check now')+'</button>';
+  else h+='<button data-do="searches">Searches</button>'+Object.keys(STAGES).map(function(k){var c=inStage(k,chosenSearch()).length;return c?'<button class="pass" data-do="stage" data-stage="'+k+'">'+STAGES[k].name+' ('+c+')</button>':'';}).join('')+(ui.tag&&list.length?'<button class="main" data-do="exporttag">Export all '+list.length+'</button>':'')+'<button class="'+(ui.tag&&list.length?'':'main')+'" data-do="check"'+(checking||!S.length?' disabled':'')+'>'+(checking?'Checking\u2026':'Check now')+'</button>';
   return h+'</div>';
 };
 function archiveButtons(){
@@ -804,7 +805,7 @@ var DO={
   findclear:function(){setFind('');render();$('find').focus();},
   findhelp:function(){go('findhelp');},
   matching:function(b){ui.exact=b.dataset.exact==='1';ui.limit=80;ticks.clear();render();},
-  stage:function(b){ticks.clear();go('list',{stage:b.dataset.stage,search:'',show:'all',tag:'',limit:80,find:'',typed:'',exact:false});},
+  stage:function(b){ticks.clear();go('list',{stage:b.dataset.stage,search:chosenSearch(),show:'all',tag:'',limit:80,find:'',typed:'',exact:false});},
   reset:async function(b){
     if(checking||sending||resetting)return;
     if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to reset';setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Reset';}},4000);return;}

@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 2.4.0**: The First pass and Second pass buttons count only the search chosen in the menu, and open on that search. With All searches chosen, they count everything.
 - **Version 2.3.0**: An archive has two buttons above its cards: Download all saves it as one file, and Delete archive takes its articles off the phone. The review numbers stay.
 - **Version 2.2.0**: First pass is now a list of its own, with a green bar and a way back to the List. In it, swipe a card or its article page left to delete it, or right into Second pass. The review numbers show both passes.
 - **Version 2.1.1**: Swiping or ticking a card no longer brings up the keyboard.

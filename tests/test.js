@@ -44,7 +44,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.3.0'","APP_VERSION='9.9.9'").replace("'v2.3.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.4.0'","APP_VERSION='9.9.9'").replace("'v2.4.0'","'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -204,7 +204,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await o.reload();await o.waitForSelector('.card');await calm();await tp('check');await calm();ok(await shown()==='W24'&&await btn().innerText()==='First pass (2)','kept after a reload and a check');
   await tp('searches');await tp('expandall');ok(/1 article and 2 in First pass/.test(await T2()),'Searches page counts it');await o.goBack();await o.waitForSelector('.card');
   await swipe('W24',260,0,'touchEnd',null,350,o);ok(await o.locator('.card').count()===0&&await btn().count()===1,'button still there with an empty list');
-  await o.selectOption('[data-set=show]','new');await o.selectOption('[data-set=search]',{label:'Second'});await o.evaluate(()=>{A.get('W21').searches=[S[0].id];A.get('W23').seen=true;});
+  await o.selectOption('[data-set=show]','new');await o.selectOption('[data-set=search]','');await o.evaluate(()=>{A.get('W21').searches=[S[0].id];A.get('W23').seen=true;});
   const head=()=>o.innerText('.bar'),inside=()=>o.evaluate(()=>ui.view),where=i=>o.evaluate(i=>A.has(i)?A.get(i).pass:'gone',i),filt=()=>o.evaluate(()=>[ui.search,ui.show,ui.tag].join()),before2=await filt();
   await tp('stage','[data-stage=first]');ok(await shown()===all&&/^←?\s*First pass/.test(await head())&&/3 articles in First pass/.test(await T2()),'button opens the First pass list, past the filters, and says so');
   ok(await o.evaluate(()=>getComputedStyle(document.querySelector('.bar')).backgroundColor)==='rgb(27, 110, 62)'&&await o.innerText('.foot')==='Back to the List'&&!await o.$('[data-do=check]'),'green bar, and one clear way back');await snap('24-first-pass-list');
@@ -342,6 +342,12 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await o.reload();await o.waitForSelector('.card');await calm();ok(await ids()==='W85,W86'&&await nums()===was,'after a reload and a check: still gone, numbers still there');
   await o.evaluate(async()=>{await resetToPoint();render();});ok((await ids()).split(',').length===6,'Reset brings them back');
   await o.evaluate(async()=>{await markSent([A.get('W85')],'file');S.push(Object.assign(copy(S[0]),{id:'two',name:'Two'}));A.get('W85').searches.push('two');render();});await open('One (Archive)');await o.tap('[data-do=archivedelete]');ok(/1 will also go from the archive of another search/.test(await o.innerText('#toast')),'says when another archive is affected');
+  // First and Second pass count the chosen search
+  await o.evaluate(async()=>{await resetToPoint();S=[S[0],Object.assign(copy(S[0]),{id:'two',name:'Two'}),Object.assign(copy(S[0]),{id:'three',name:'Three'})];['W83','W84'].forEach(i=>{A.get(i).searches=['two'];});A.get('W85').searches.push('two');for(const i of ['W81','W83','W85','W82','W84'])await passArticle(i);for(const i of ['W82','W84'])await passArticle(i);await markSent([A.get('W84')],'file');ui.search='';render();});
+  const passes=()=>o.$$eval('.foot .pass',e=>e.map(x=>x.innerText).join('|')),cards=()=>o.locator('.card').count();ok(await passes()==='First pass (3)|Second pass (1)','all searches: everything is counted');
+  await open('One');ok(await passes()==='First pass (2)|Second pass (1)','one search: only its own');if(SHOTS)await o.screenshot({path:SHOTS+'/26-pass-counts.png'});await o.tap('[data-stage=first]');ok(await cards()===2&&await o.inputValue('[data-set=search]')===await o.evaluate(()=>S[0].id),'and the pass opens on that search');await o.goBack();await o.waitForSelector('[data-do=check]');ok(await o.evaluate(()=>ui.search===S[0].id),'Back keeps the search');
+  await open('Two');ok(await passes()==='First pass (2)','another search: found by both counts in both, and an empty pass has no button');await open('Two (Archive)');ok(await passes()==='First pass (2)','an archive counts as its search');await o.tap('[data-stage=first]');ok(await cards()===2,'and opens the same');await o.goBack();await o.waitForSelector('[data-do=check]');
+  await open('Three');ok(await passes()==='','a search with none in either');
   await c6.close();works=keep;}
   // a phone that shows less of the page than it reports
   {const c3=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,serviceWorkers:'block'});await c3.route('https://api.openalex.org/**',openalex);const o=await c3.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
