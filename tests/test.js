@@ -44,7 +44,7 @@ async function google(r){
 }
 let served=null;
 const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/index.html';let b;try{b=fs.readFileSync(ROOT+f);}catch(e){s.writeHead(404);return s.end();}
-  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace("APP_VERSION='2.4.0'","APP_VERSION='9.9.9'").replace("'v2.4.0'","'v9.9.9'"));
+  if(served&&/(index\.html|sw\.js)$/.test(f))b=Buffer.from(b.toString().replace(/APP_VERSION='[\d.]+'/,"APP_VERSION='9.9.9'").replace(/'v[\d.]+'/,"'v9.9.9'"));
   s.setHeader('content-type',{html:'text/html',js:'text/javascript',png:'image/png',webmanifest:'application/manifest+json'}[f.split('.').pop()]||'text/plain');s.end(b);});
 (async()=>{
   await new Promise(r=>srv.listen(0,'127.0.0.1',r));const URL0='http://127.0.0.1:'+srv.address().port+'/';
@@ -111,7 +111,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await tap('undo');await tap('undo');ok(await has('W12')&&await has('W11')&&await p.evaluate(()=>!A.get('W12').seen),'three undone, still NEW if it was');ok(await undos()===0&&!(await has('W10')),'the fourth cannot be undone; button gone');
   await tap('check');await settled();ph=await onPhone();ok(/Nothing new/.test(await T('main'))&&!ph.ids.includes('W10')&&['W11','W12','W13'].every(i=>ph.ids.includes(i))&&ph.gone.join()==='W6,W7,W10','next check changes none of that');
   await swipe('W11',-260);await p.evaluate(()=>{A.get('W12').searches=['other'];});await swipe('W12',-260);await swipe('W13',-260);
-  await p.evaluate(()=>{const real=S[0];S.push({id:'other',name:'Other',words:'x',lang:'en',types:['article'],since:real.since});});await tap('searches');await tap('expandall');await tap('delete','[data-id=other]');await tap('delete','[data-id=other]');await p.goBack();await p.waitForSelector('.card');
+  await p.evaluate(()=>{const real=S[0];S.push({id:'other',name:'Other',words:'x',lang:'en',types:['article'],since:real.since});});await tap('searches');await tap('expandall');await tap('delete','[data-id=other]');await tap('deleteall');await p.waitForSelector('[data-do=add]');await p.goBack();await p.waitForSelector('.card');
   ok(await p.evaluate(()=>UNDO.map(a=>a.id).join())==='W11,W13','deleting a search clears its articles from undo');
   await p.evaluate(()=>{UNDO=[];return putMeta('undo',UNDO);});await p.evaluate(()=>render());works=works.filter(w=>!/Undo/.test(w.display_name));
   // tag several, export
@@ -161,7 +161,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   // many pages, and a check that stops half way
   await p.evaluate(()=>{S[0].words='principal';});big=250;mode='breaks';await tap('check');await settled();ok(/did not finish.*200 new/.test(await T('main')),'stopped half way: keeps what came');mode='';await tap('check');await settled();ok(await p.evaluate(()=>[...A.values()].filter(a=>/^Bulk/.test(a.title)).length)===250,'next check picks up the rest');ok(await cards()===80&&await count()===await p.evaluate(()=>visible().length)+' articles.','counter includes cards behind Show more');await tap('more');ok((await titles()).length===160,'long list opens in parts');big=0;
   // deleting
-  await tap('searches');await tap('expandall');await tap('delete');ok(await p.evaluate(()=>S.length)===1,'one tap does not delete');await tap('delete');ok(await p.evaluate(()=>S.length===0&&A.size===5&&[...A.values()].every(a=>a.tags.length)),'deleting keeps tagged articles');await p.goBack();
+  await tap('searches');await tap('expandall');await tap('delete');ok(await p.evaluate(()=>S.length)===1,'one tap does not delete');await tap('deletekeep');await p.waitForSelector('[data-do=add]');ok(await p.evaluate(()=>S.length===0&&A.size===5&&[...A.values()].every(a=>a.tags.length)),'deleting keeps tagged articles');await p.goBack();
   await c.setOffline(true);await swipe('W2',-260);await c.setOffline(false);ok(!(await has('W2'))&&(await onPhone()).gone.join()==='W6,W7,W10,W11,W12,W13,W2','a tagged article can be swiped away, offline too');
   // reset, in its own window
   {const keep=works;works=[work(21,'One',day(0)),work(22,'Two',day(0))];
@@ -189,7 +189,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   // a failed Check now leaves the point alone
   await act();mode='down';await tp('check');await calm();mode='';await reset();ok(await look()===at4,'a Check now that failed does not move the point');
   // searches
-  await tp('searches');await tp('expandall');await tp('delete');await tp('delete');await o.goBack();ok(await o.evaluate(()=>!S.length),'search deleted');await o.evaluate(()=>render());await reset();ok(await look()===at4,'reset brings back a deleted search and its articles');
+  await tp('searches');await tp('expandall');await tp('delete');await tp('deletekeep');await o.waitForSelector('[data-do=add]');await o.goBack();ok(await o.evaluate(()=>!S.length),'search deleted');await o.evaluate(()=>render());await reset();ok(await look()===at4,'reset brings back a deleted search and its articles');
   await tp('searches');await tp('expandall');await add('Second','leader');await reset();ok(await o.evaluate(()=>S.map(s=>s.name).join())==='First,Second','a new search is not lost');
   await tp('check');await calm();ok(/Nothing new/.test(await T2())&&await o.evaluate(()=>A.size===3),'and checking again works');
   // First pass
@@ -233,11 +233,11 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await o.evaluate(async()=>{await passArticle('W21');await markSent([A.get('W21')],'file');ui.search='archive:'+S[0].id;render();});ok(await shown()==='W21'&&await btn().count()===0,'an article that is sent is only in the archive');
   await swipe('W21',260,0,'touchEnd',null,350,o);ok(await shown()==='W21'&&await btn().count()===0,'archived cards do not swipe right');await reset();
   await o.evaluate(()=>{passArticle('W23');ui.tag='fp';render();});await snap('20-four-buttons');ok(await o.evaluate(()=>{const f=document.querySelector('.foot');return f.children.length===4&&f.scrollWidth<=412&&f.getBoundingClientRect().bottom<=915;}),'four buttons fit');await o.evaluate(()=>{ui.tag='';render();});
-  await tp('searches');await tp('expandall');for(let i=0;i<2;i++){const d=o.locator('[data-do=delete]').first();await d.tap();await d.tap();}await o.goBack();await o.waitForSelector('[data-stage=first]');await toList(o);ok(/W23/.test(await shown()),'deleting its search keeps a First pass card');await reset();
+  await tp('searches');await tp('expandall');for(let i=0;i<2;i++){await o.locator('[data-do=delete]').first().tap();await o.locator('[data-do=deletekeep],[data-do=deleteall]').last().tap();await o.waitForSelector('[data-do=add]');}await o.goBack();await o.waitForSelector('[data-stage=first]');await toList(o);ok(/W23/.test(await shown()),'deleting its search keeps a First pass card');await reset();
   await o.evaluate(async()=>{await setTag([A.get('W21')],'fp',false);A.get('W23').seen=false;await putArticles([...A.values()]);});await tp('check');await calm();ok(await shown()===all,'all back in the list');}
   // the archive, a reset and a deleted search
   await o.evaluate(async()=>{await markSent([A.get('W21')],'file');render();});ok(await o.locator('.card').count()===2,'one archived');await reset();ok(await o.locator('.card').count()===3,'reset brings it back to the list');
-  await o.evaluate(async()=>{await setTag([A.get('W21')],'early',false);await markSent([A.get('W21')],'file');});await tp('searches');await tp('expandall');for(let i=0;i<2;i++){const d=o.locator('[data-do=delete]').first();await d.tap();await d.tap();}await o.goBack();
+  await o.evaluate(async()=>{await setTag([A.get('W21')],'early',false);await markSent([A.get('W21')],'file');});await tp('searches');await tp('expandall');for(let i=0;i<2;i++){await o.locator('[data-do=delete]').first().tap();await o.locator('[data-do=deletekeep],[data-do=deleteall]').last().tap();await o.waitForSelector('[data-do=add]');}await o.goBack();
   await o.waitForSelector('[data-set=search]');await o.selectOption('[data-set=search]',{label:'Deleted searches (Archive)'});ok(await o.locator('.card').count()===1&&await o.evaluate(()=>A.size===1),'deleting a search keeps its archive');await reset();ok(await o.evaluate(()=>S.length===2&&A.size===3),'and a reset restores the search');
   // collapsing, with two searches
   await tp('searches');const opened=()=>o.locator('.item .q').count(),pic=async n=>{if(SHOTS)await o.screenshot({path:SHOTS+'/'+n+'.png'});};await pic('15-collapsed');
@@ -349,6 +349,33 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await open('Two');ok(await passes()==='First pass (2)','another search: found by both counts in both, and an empty pass has no button');await open('Two (Archive)');ok(await passes()==='First pass (2)','an archive counts as its search');await o.tap('[data-stage=first]');ok(await cards()===2,'and opens the same');await o.goBack();await o.waitForSelector('[data-do=check]');
   await open('Three');ok(await passes()==='','a search with none in either');
   await c6.close();works=keep;}
+  // deleting a whole search
+  {const c7=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,deviceScaleFactor:2,serviceWorkers:'block'});await c7.route('https://api.openalex.org/**',openalex);const o=await c7.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
+  const keep=works,calm=()=>o.waitForFunction(()=>!checking&&!ui.busy&&!resetting),T7=()=>o.innerText('main'),nums=id=>o.evaluate(i=>{const n=reviewNumbers(i);return [n.retrieved,n.waiting,n.excluded,n.retained,n.exported].join();},id||''),
+    look=()=>o.evaluate(()=>JSON.stringify([[...A.values()].map(a=>[a.id,[...a.searches].sort(),a.tags,a.pass||0,!!a.sent]).sort(),S.map(s=>s.name),[...GONE].sort(),reviewNumbers('')])),
+    disk=()=>o.evaluate(async()=>JSON.stringify([(await tx('articles','readonly',s=>s.getAllKeys())).sort(),(await tx('meta','readonly',s=>s.get('searches'))).map(s=>s.name)])),
+    open=async()=>{await o.tap('[data-do=searches]');await o.tap('[data-do=expandall]');await o.locator('[data-do=delete]').first().tap();await o.waitForSelector('[data-do=deleteall]');};
+  works=[1,2,3,4,5,6,7,8].map(i=>work(90+i,'Whole '+i,day(0)));
+  await o.goto(URL0);await o.waitForSelector('main');await o.tap('[data-do=add]');await o.fill('#sname','One <b>');await o.fill('#swords','principal');await o.tap('[data-do=savesearch]');await o.waitForSelector('.card');await calm();
+  // W91 List, W92 List and tagged, W93 First pass, W94 Second pass, W95 archive, W96 swiped away, W97 and W98 also in Two
+  await o.evaluate(async()=>{S.push(Object.assign(copy(S[0]),{id:'two',name:'Two'}));for(const i of ['W97','W98']){A.get(i).searches.push('two');logOf(i).s.push('two');}await setTag([A.get('W92'),A.get('W98')],'mine',true);for(const i of ['W93','W94','W94','W97'])await passArticle(i);await markSent([A.get('W95')],'file');await deleteArticle('W96');POINT=makePoint();await putArticles([...A.values()]);await putMeta('searches',S);await putMeta('point',POINT);render();});
+  const was=await look();
+  await open();const t=await T7();ok(/Delete “One <b>”\?/.test(t)&&/2 articles in the List/.test(t)&&/1 article in First pass/.test(t)&&/1 article in Second pass/.test(t)&&/1 article in the archive/.test(t)&&/1 of these articles has tags/.test(t)&&/2 articles also found by another search will stay there/.test(t)&&/Keeps the 4 articles/.test(t)&&/The other one goes/.test(t),'the page says what will go and what will stay');
+  if(SHOTS)await o.screenshot({path:SHOTS+'/27-delete-search.png'});ok(await o.evaluate(()=>{const m=document.querySelector('main');return m.scrollHeight<=m.clientHeight&&m.scrollWidth<=m.clientWidth;}),'and fits on the screen');
+  await o.locator('main [data-do=back]').tap();await o.waitForSelector('[data-do=add]');ok(await look()===was,'Cancel changes nothing');await o.locator('[data-do=delete]').first().tap();
+  await o.evaluate(()=>{sending=true;render();});ok(await o.locator('[data-do=deleteall]').isDisabled()&&await o.locator('[data-do=deletekeep]').isDisabled(),'off while an email is being sent');await o.evaluate(()=>{sending=false;render();});
+  await o.tap('[data-do=deleteall]');await o.waitForFunction(()=>/Deleted “One <b>”/.test($('toast').textContent));await o.waitForSelector('[data-do=add]');
+  ok(await o.evaluate(()=>[...A.keys()].sort().join()==='W97,W98'&&[...A.values()].every(a=>a.searches.join()==='two')&&A.get('W97').pass===true&&A.get('W98').tags.join()==='mine'),'everything only it found is gone; shared articles keep their place and tags');
+  ok(await disk()===JSON.stringify([['W97','W98'],['Two']])&&await o.evaluate(()=>[...GONE].join()==='W96'&&!UNDO.length),'gone from the phone\'s storage, and not marked as deleted one by one');
+  ok(await nums()==='2,1,0,1,0'&&!/One/.test(await T7()),'its review numbers are gone, also from the total');
+  mode='down';await o.reload();await o.waitForSelector('main');await calm();ok(await o.evaluate(()=>A.size===2&&S.length===1),'still gone after a restart');mode='';
+  await o.evaluate(async()=>{await resetToPoint();render();});ok(await o.evaluate(()=>S.length===2&&A.get('W93').pass===true&&A.get('W94').pass===2&&!!A.get('W95').sent&&A.get('W92').tags.join()==='mine'&&GONE.has('W96')),'Reset brings it all back, even after a restart');
+  // made again, it starts fresh
+  await o.evaluate(async()=>{S.splice(1,1);A.forEach(a=>{a.searches=a.searches.filter(i=>i!=='two');});await putArticles([...A.values()]);render();});await open();await o.tap('[data-do=deleteall]');await o.waitForSelector('[data-do=add]');ok(await o.evaluate(()=>!A.size&&!S.length),'last search deleted');await o.tap('[data-do=add]');await o.fill('#sname','Again');await o.fill('#swords','principal');await o.tap('[data-do=savesearch]');await o.waitForSelector('.card');await calm();
+  ok(await o.locator('.card').count()===7&&await nums()==='8,7,1,0,0','the same search made again starts unscreened, without the one swiped away');
+  // an empty search
+  works=[];await o.evaluate(async()=>{const s=Object.assign(copy(S[0]),{id:'none',name:'None'});S.unshift(s);render();});await open();ok(await o.innerText('[data-do=deleteall]')==='Delete search'&&!await o.locator('[data-do=deletekeep]').count(),'an empty search has one plain button');
+  await c7.close();works=keep;}
   // a phone that shows less of the page than it reports
   {const c3=await b.newContext({viewport:{width:412,height:915},hasTouch:true,isMobile:true,serviceWorkers:'block'});await c3.route('https://api.openalex.org/**',openalex);const o=await c3.newPage();o.on('pageerror',e=>ok(false,'page error: '+e.message));
   await o.addInitScript(()=>{window.__h=840;Object.defineProperty(VisualViewport.prototype,'height',{get(){return window.__h;}});});

@@ -19,7 +19,7 @@ html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;backgrou
 button,input,textarea,select{font:inherit;color:inherit}
 button{min-height:48px;padding:8px 14px;border:1.5px solid var(--navy);border-radius:12px;background:#fff;color:var(--navy);font-weight:600;touch-action:manipulation;cursor:pointer}
 button:active{filter:brightness(.92)}button:disabled{opacity:.45}
-button.main{background:var(--navy);color:#fff}button.danger{border-color:var(--bad);color:var(--bad)}
+button.main{background:var(--navy);color:#fff}button.danger{border-color:var(--bad);color:var(--bad)}button.danger.full{background:var(--bad);color:#fff}
 button.pass{border-color:var(--good);color:var(--good)}
 button.wide{display:block;width:100%;margin-top:12px}button.wide.first{margin:0 0 14px}
 :focus-visible{outline:3px solid #e08a2c;outline-offset:2px}
@@ -102,7 +102,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.4.0';
+var APP_VERSION='2.5.0';
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
 var FIELDS='id,doi,display_name,publication_date,publication_year,type,language,authorships,primary_location,biblio,abstract_inverted_index';
@@ -147,6 +147,24 @@ function deleteArticle(id){
 function deleteArchive(list){
   list.forEach(function(a){A.delete(a.id);ticks.delete(a.id);GONE.add(a.id);});
   return saveDeleted(function(s){list.forEach(function(a){s.delete(a.id);});});
+}
+// What deleting a search would do: "only" are the articles no other search found, "shared" the rest, and "keep" those
+// of "only" that have been tagged, moved to First or Second pass, or archived.
+function searchContents(s){
+  var c={only:[],shared:[],keep:[]};
+  A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.searches.length>1){c.shared.push(a);return;}c.only.push(a);if(a.tags.length||a.sent||a.pass)c.keep.push(a);});
+  return c;
+}
+// Deletes a search, and either all the articles only it found, or all but "keep". Their IDs do not go into GONE, so the same
+// search made again finds them again. When all go, their marks in LOG go too, so that they would be counted as unscreened.
+// POINT is not touched: Reset brings everything back, until the next tap on Check now.
+function deleteSearch(s,all){
+  var c=searchContents(s),gone=all?c.only:c.only.filter(function(a){return c.keep.indexOf(a)<0;}),kept=c.shared.concat(all?[]:c.keep);
+  S=S.filter(function(x){return x!==s;});
+  kept.forEach(function(a){a.searches.splice(a.searches.indexOf(s.id),1);});
+  gone.forEach(function(a){A.delete(a.id);ticks.delete(a.id);if(all){var e=logOf(a.id);e.p=e.x=false;delete e.q;}});
+  UNDO=UNDO.filter(function(a){var i=a.searches.indexOf(s.id);if(i<0)return true;a.searches.splice(i,1);return a.searches.length||(!all&&(a.tags.length||a.sent));});
+  return saveDeleted(function(t,m){gone.forEach(function(a){t.delete(a.id);});kept.forEach(function(a){t.put(a);});m.put(S,'searches');m.put(LOG,'log');});
 }
 function undoDelete(){
   var a=UNDO.pop();if(!a)return;GONE.delete(a.id);A.set(a.id,a);
@@ -737,6 +755,18 @@ V.searches=function(){
     var where=[plural(n,'article')].concat(f?f+' in First pass':[],g?g+' in Second pass':[],k?k+' in the archive':[]),last=where.pop();
     return top+'<div class="q">'+esc(s.words)+'</div><p class="hint">Since '+esc(niceDate(s.since))+' \u00b7 '+(where.length?where.join(', ')+' and ':'')+last+' \u00b7 '+(s.lang==='en'?'English':'Any language')+'</p>'+numbersTable(s.id)+'<div class="row"><button data-do="edit" data-id="'+esc(s.id)+'">Edit</button><button class="danger" data-do="delete" data-id="'+esc(s.id)+'">Delete</button></div></div>';}).join('')+(S.length>1?foldTop('all','All searches together')+(ui.open.has('all')?numbersTable(''):'')+'</div>':'')+'</main>';
 };
+V.remove=function(){
+  var s=S.find(function(x){return x.id===ui.id;});if(!s)return V.searches();
+  var c=searchContents(s),n=[0,0,0,0],tagged=c.only.filter(function(a){return a.tags.length;}).length,rest=c.only.length-c.keep.length,off=sending?' disabled':'';
+  c.only.forEach(function(a){n[a.sent?3:a.pass===2?2:a.pass?1:0]++;});
+  var lines=['the List','First pass','Second pass','the archive'].map(function(t,i){return n[i]?plural(n[i],'article')+' in '+t:'';}).filter(Boolean);
+  return header('Delete search')+'<main class="pad"><p class="title"><b>Delete \u201c'+esc(s.name)+'\u201d?</b></p><p>This takes off your phone:</p><ul class="plain">'+lines.concat('the search and its review numbers').map(function(t){return '<li>'+t+'</li>';}).join('')+'</ul>'+
+    (tagged?'<p>'+plural(tagged,'of these articles has','of these articles have')+' tags.</p>':'')+
+    (c.shared.length?'<p>'+plural(c.shared.length,'article')+' also found by another search will stay there.</p>':'')+
+    '<button class="danger full wide" data-do="deleteall"'+off+'>'+(c.only.length?'Delete search and everything in it':'Delete search')+'</button>'+
+    (c.keep.length?'<button class="danger wide" data-do="deletekeep"'+off+'>Delete search, keep screened articles</button><p class="hint">Keeps the '+plural(c.keep.length,'article')+' with a tag, or in First pass, Second pass or the archive.'+(rest?' The other '+(rest===1?'one goes':rest.toLocaleString('en-AU')+' go')+'.':'')+' The review numbers still go.</p>':'')+
+    '<button class="wide" data-do="back">Cancel</button><p class="hint">Reset, in Settings, can bring everything back until you next tap Check now.</p></main>';
+};
 V.edit=function(){
   var d=ui.draft;return header(d.id?'Edit search':'New search')+'<main class="pad">'+(ui.err?msg({bad:true,text:ui.err}):'')+
     '<label class="fld" for="sname">Name</label><input type="text" id="sname" maxlength="60" autocomplete="off" value="'+esc(d.name)+'">'+
@@ -821,14 +851,14 @@ var DO={
   newtag:addNewTag,
   add:function(){go('edit',{draft:{id:'',name:'',words:'',lang:'en',types:TYPES.map(function(t){return t[0];}),since:today()}});},
   edit:function(b){var s=S.find(function(x){return x.id===b.dataset.id;});if(s)go('edit',{draft:JSON.parse(JSON.stringify(s))});},
-  delete:function(b){
-    var s=S.find(function(x){return x.id===b.dataset.id;});if(!s)return;
-    if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';toast('Deletes the search and its untagged articles. Tagged ones and those in First pass, Second pass or the archive stay.');setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Delete';}},4000);return;}
-    S=S.filter(function(x){return x!==s;});var gone=[],kept=[];
-    A.forEach(function(a){var i=a.searches.indexOf(s.id);if(i<0)return;a.searches.splice(i,1);if(!a.searches.length&&!a.tags.length&&!a.sent&&!a.pass)gone.push(a.id);else kept.push(a);});
-    gone.forEach(function(i){A.delete(i);ticks.delete(i);});if(ui.search===s.id||ui.search==='archive:'+s.id)ui.search='';
-    UNDO=UNDO.filter(function(a){var i=a.searches.indexOf(s.id);if(i>=0)a.searches.splice(i,1);return i<0||a.searches.length||a.tags.length||a.sent;});putMeta('undo',UNDO);
-    putMeta('searches',S);putArticles(kept);dropArticles(gone);render();
+  delete:function(b){if(S.some(function(x){return x.id===b.dataset.id;}))go('remove',{id:b.dataset.id});},   // asks first, on a page of its own
+  deleteall:function(){return DO.deletesearch(true);},
+  deletekeep:function(){return DO.deletesearch(false);},
+  deletesearch:async function(all){
+    var s=S.find(function(x){return x.id===ui.id;});if(!s||sending||resetting||ui.view!=='remove')return;
+    var done=deleteSearch(s,all);if(ui.search===s.id||ui.search==='archive:'+s.id)ui.search='';
+    if(ui.tag&&!allTags().some(function(t){return t[0]===ui.tag;}))ui.tag='';
+    back();await done;if(!storageBad)toast('Deleted \u201c'+s.name+'\u201d.');
   },
   savesearch:async function(){
     var d=ui.draft,c=checkWords($('swords').value);if(ui.busy)return;
