@@ -105,7 +105,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.9.0';
+var APP_VERSION='2.9.1';
 var SETUP_URL='https://github.com/adamjohntaylor/OpenAlexMonitor/blob/main/apps-script/SETUP.md';   // linked from Settings
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
@@ -726,7 +726,7 @@ function finder(){
     '<button type="submit" aria-label="Find"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg></button><button type="button" data-do="findhelp" aria-label="How to find">?</button></form>';
 }
 V.about=function(){
-  return header('About this app')+'<main class="pad about"><h2>What it does</h2><p>Open Alex Monitor watches OpenAlex, a free index of the world\u2019s research, for new publications on your topics. You screen what it finds, then export it to Ibidem.</p>'+
+  return header('About this app')+'<main class="pad about"><h2>What it does</h2><p>Open Alex Monitor watches OpenAlex, a free index of the world\u2019s research, for new publications on your topics. You screen what it finds, then export it to a .enw bibliography file.</p>'+
     '<h2>How it works</h2><ol class="plain"><li><b>Search.</b> Save a Boolean search. It finds work published on or after its start date, which is the day you made it unless you change it.</li>'+
     '<li><b>Check.</b> OAM looks when you open it and when you tap Check now, not in between. It asks for everything since the start date each time, so papers that reach OpenAlex late are still caught.</li>'+
     '<li><b>Screen.</b> Swipe a card left to delete it, or right to move it to First pass, then Second pass. Tick several cards to move them together. Add tags of your own.</li>'+

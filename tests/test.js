@@ -73,7 +73,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await shot('3-articles');await side('list');
   // the information page
   const bar=()=>p.$$eval('.bar button',e=>e.map(x=>x.dataset.do).join());ok(await bar()==='about,settings','information button in the bar');
-  await tap('about');ok(/What it does[\s\S]*How it works/.test(await T('main')),'it opens the page about the app');await shot('3c-about');await side('about');
+  await tap('about');ok(/What it does[\s\S]*export it to a \.enw bibliography file\.[\s\S]*How it works/.test(await T('main')),'it opens the page about the app');await shot('3c-about');await side('about');
   ok(await p.evaluate(()=>document.querySelector('main').lastElementChild.getBoundingClientRect().bottom<=840),'the page fits one phone screen');await p.goBack();await p.waitForSelector('.card');
   // late arrival; tags survive
   await p.tap('.card .open');await p.fill('#newtag','to read; chapter 2');await tap('newtag');await shot('4-article');await side('article');await p.goBack();await p.waitForSelector('.card');
