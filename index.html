@@ -105,7 +105,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.9.1';
+var APP_VERSION='2.10.0';
 var SETUP_URL='https://github.com/adamjohntaylor/OpenAlexMonitor/blob/main/apps-script/SETUP.md';   // linked from Settings
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
@@ -160,7 +160,7 @@ function deleteArchive(list){
   return saveDeleted(function(s){list.forEach(function(a){s.delete(a.id);});});
 }
 // What deleting a search would do: "only" are the articles no other search found, "shared" the rest, and "keep" those
-// of "only" that have been tagged, moved to First or Second pass, or archived.
+// of "only" that have been tagged, moved to First pass, Second pass or Retain, or archived.
 function searchContents(s){
   var c={only:[],shared:[],keep:[]};
   A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.searches.length>1){c.shared.push(a);return;}c.only.push(a);if(a.tags.length||a.sent||a.pass)c.keep.push(a);});
@@ -173,7 +173,7 @@ function deleteSearch(s,all){
   var c=searchContents(s),gone=all?c.only:c.only.filter(function(a){return c.keep.indexOf(a)<0;}),kept=c.shared.concat(all?[]:c.keep);
   S=S.filter(function(x){return x!==s;});
   kept.forEach(function(a){a.searches.splice(a.searches.indexOf(s.id),1);});
-  gone.forEach(function(a){A.delete(a.id);ticks.delete(a.id);if(all){var e=logOf(a.id);e.p=e.x=false;delete e.q;}});
+  gone.forEach(function(a){A.delete(a.id);ticks.delete(a.id);if(all){var e=logOf(a.id);e.p=e.x=false;delete e.q;delete e.r;}});
   UNDO=UNDO.filter(function(a){var i=a.searches.indexOf(s.id);if(i<0)return true;a.searches.splice(i,1);return a.searches.length||(!all&&(a.tags.length||a.sent));});
   return saveDeleted(function(t,m){gone.forEach(function(a){t.delete(a.id);});kept.forEach(function(a){t.put(a);});m.put(S,'searches');m.put(LOG,'log');});
 }
@@ -183,37 +183,38 @@ function undoDelete(){
   return saveDeleted(function(s){l.forEach(function(a){s.put(a);});});
 }
 // LOG is the record behind the review numbers. For every article ever retrieved, deleted ones too, it has
-// {s: the searches that found it, d: its date, p: ever in First pass, q: ever in Second pass, x: ever exported}.
+// {s: the searches that found it, d: its date, p: ever in First pass, q: ever in Second pass, r: ever in Retain, x: ever exported}.
 // Whether it was excluded comes from GONE, so an undo corrects the numbers by itself.
 function logOf(id){var e=LOG.get(id);if(!e)LOG.set(id,e={s:[],d:'',p:false,x:false});return e;}
 function saveLog(){return putMeta('log',LOG);}
 function catchUpLog(){   // fills in what the articles themselves show, after an update or an interrupted save
   var before=JSON.stringify(Array.from(LOG));
-  Array.from(A.values()).concat(UNDO).forEach(function(a){var e=logOf(a.id);a.searches.forEach(function(i){if(e.s.indexOf(i)<0)e.s.push(i);});e.d=a.date;if(a.pass)e.p=true;if(a.pass===2)e.q=true;if(a.sent)e.x=true;});
+  Array.from(A.values()).concat(UNDO).forEach(function(a){var e=logOf(a.id);a.searches.forEach(function(i){if(e.s.indexOf(i)<0)e.s.push(i);});e.d=a.date;if(a.pass)e.p=true;if(a.pass>=2)e.q=true;if(a.pass===3)e.r=true;if(a.sent)e.x=true;});
   return JSON.stringify(Array.from(LOG))===before?null:saveLog();
 }
-function flagsNow(){var f={};LOG.forEach(function(e,id){if(e.p||e.x)f[id]=(e.p?1:0)+(e.x?2:0)+(e.q?4:0);});return f;}
+function flagsNow(){var f={};LOG.forEach(function(e,id){if(e.p||e.x)f[id]=(e.p?1:0)+(e.x?2:0)+(e.q?4:0)+(e.r?8:0);});return f;}
 // The numbers for one search, or for all of them together, each article counted once.
 function reviewNumbers(id){
-  var live=new Set(S.map(function(s){return s.id;})),n={retrieved:0,shared:0,waiting:0,excluded:0,retained:0,toread:0,excluded2:0,retained2:0,later:0,exported:0};
+  var live=new Set(S.map(function(s){return s.id;})),n={retrieved:0,shared:0,waiting:0,excluded:0,retained:0,toread:0,excluded2:0,retained2:0,todecide:0,later:0,final:0,exported:0};
   LOG.forEach(function(e,a){
     var by=e.s.filter(function(i){return live.has(i);});if(id?by.indexOf(id)<0:!by.length)return;
     n.retrieved++;if(by.length>1)n.shared++;
     var gone=GONE.has(a);if(!e.p&&!e.x){if(gone)n.excluded++;else n.waiting++;return;}
     n.retained++;if(!e.q&&!e.x){if(gone)n.excluded2++;else n.toread++;return;}
-    n.retained2++;if(e.x)n.exported++;else if(gone)n.later++;
+    n.retained2++;if(e.x)n.exported++;if(gone&&!e.x)n.later++;else if(e.r||e.x)n.final++;else n.todecide++;
   });
   return n;
 }
-// Screening goes List, First pass, Second pass. Swiping right moves an article on by one. The mark on the article is the
-// whole store (pass: absent, true for First pass, 2 for Second pass), so an article is only ever in one of them.
-var STAGES={first:{name:'First pass',is:function(a){return !a.sent&&a.pass===true;}},second:{name:'Second pass',is:function(a){return !a.sent&&a.pass===2;}}};
+// Screening goes List, First pass, Second pass, Retain. Swiping right moves an article on by one. The mark on the article is the
+// whole store (pass: absent, true for First pass, 2 for Second pass, 3 for Retain), so an article is only ever in one of them.
+var STAGES={first:{name:'First pass',is:function(a){return !a.sent&&a.pass===true;}},second:{name:'Second pass',is:function(a){return !a.sent&&a.pass===2;}},retain:{name:'Retain',is:function(a){return !a.sent&&a.pass===3;}}};
+function placeOf(a){return a.sent?'the archive':a.pass===3?'Retain':a.pass===2?'Second pass':a.pass?'First pass':'the List';}
 function inStage(k,id){return Array.from(A.values()).filter(function(a){return STAGES[k].is(a)&&(!id||a.searches.indexOf(id)>=0);});}   // id: only that search
-function nextStage(a){return !a||a.sent||a.pass===2?'':a.pass?'Second pass':'First pass';}
+function nextStage(a){return !a||a.sent||a.pass===3?'':a.pass===2?'Retain':a.pass?'Second pass':'First pass';}
 function passArticle(id){return passArticles([id]);}
 function passArticles(ids){
   var l=ids.map(function(i){return A.get(i);}).filter(nextStage);if(!l.length)return;
-  l.forEach(function(a){var e=logOf(a.id);e.p=true;if(a.pass){a.pass=2;e.q=true;}else a.pass=true;ticks.delete(a.id);});
+  l.forEach(function(a){var e=logOf(a.id);e.p=true;if(a.pass===2){a.pass=3;e.q=e.r=true;}else if(a.pass){a.pass=2;e.q=true;}else a.pass=true;ticks.delete(a.id);});
   saveLog();return putArticles(l);
 }
 // POINT is the list as it stood at the last tap on Check now. Reset goes back to it.
@@ -224,7 +225,7 @@ function addToPoint(list){list.forEach(function(a){
   if(POINT.deleted.indexOf(a.id)>=0)return;
   var c=copy(a),p=POINT.articles.get(a.id);c.tags=p?p.tags:[];c.seen=p?p.seen:false;c.sent=p?p.sent:null;if(p&&p.pass)c.pass=p.pass;else delete c.pass;POINT.articles.set(a.id,c);
 });}
-// A search's start date has moved later: take out what it found from before then, unless tagged, archived or in First or Second pass.
+// A search's start date has moved later: take out what it found from before then, unless tagged, archived or in First pass, Second pass or Retain.
 // Nothing is marked as deleted, so moving the date back finds them again.
 function dropBefore(s){
   var trim=function(a){var i=a.searches.indexOf(s.id);if(i<0||a.date>=s.since||a.tags.length||a.sent||a.pass)return false;a.searches.splice(i,1);return true;},gone=[],kept=[];
@@ -239,7 +240,7 @@ async function resetToPoint(){
   S=copy(POINT.searches);GONE=new Set(POINT.deleted);UNDO=copy(POINT.undo);A=new Map();ticks.clear();
   POINT.articles.forEach(function(a){A.set(a.id,copy(a));});
   if(!POINT.flags){POINT.flags={};POINT.articles.forEach(function(a){if(a.pass||a.sent)POINT.flags[a.id]=(a.pass?1:0)+(a.sent?2:0);});}   // made before 2.1.0
-  LOG.forEach(function(e,id){var f=POINT.flags[id]||0;e.p=!!(f&1);e.x=!!(f&2);e.q=!!(f&4);});
+  LOG.forEach(function(e,id){var f=POINT.flags[id]||0;e.p=!!(f&1);e.x=!!(f&2);e.q=!!(f&4);e.r=!!(f&8);});
   await saveDeleted(function(s,m){m.put(LOG,'log');s.clear();A.forEach(function(a){s.put(a);});m.put(S,'searches');m.put(POINT,'point');});
 }
 async function loadAll(){
@@ -625,7 +626,7 @@ function markSent(list,how){var at=new Date().toISOString();list.forEach(functio
 
 /* ---------- screens ---------- */
 var ui={view:'list',id:null,search:'',show:'all',tag:'',limit:80,exp:[],draft:null,err:'',busy:false,open:new Set(),stage:'',find:'',typed:'',exact:false,eye:false},ticks=new Set(),stack=[];
-// ui.stage is '' for the List, or 'first' or 'second'. Each of those opens on the search chosen in the List, with no other filters, and leaving puts the List's back.
+// ui.stage is '' for the List, or 'first', 'second' or 'retain'. Each of those opens on the search chosen in the List, with no other filters, and leaving puts the List's back.
 function filters(){return {search:ui.search,show:ui.show,tag:ui.tag,limit:ui.limit,find:ui.find,typed:ui.typed,exact:ui.exact};}
 function go(view,more){var m=document.querySelector('main');stack.push({view:ui.view,id:ui.id,y:m?m.scrollTop:0,stage:ui.stage,filters:more&&more.stage?filters():null});history.pushState({n:stack.length},'');Object.assign(ui,{view:view,err:'',eye:false},more);render();var n=document.querySelector('main');if(n)n.scrollTop=0;}
 function back(){if(stack.length)history.back();}
@@ -699,7 +700,7 @@ function opt(v,t,sel){return '<option value="'+esc(v)+'"'+(v===sel?' selected':'
 
 var V={};
 V.list=function(){
-  var list=visible(),n=countNew(),st=ui.stage&&STAGES[ui.stage].name,h=header(st||'Open Alex Monitor',st?(ui.stage==='first'?'Swipe right for Second pass, left to delete':'Swipe left to delete'):checking?'Checking OpenAlex\u2026':LAST?'Checked '+niceTime(LAST):'Not checked yet',(st?'':'<button class="undo" data-do="about" aria-label="About this app"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6M12 7.2v.1"/></svg></button>')+(UNDO.length?'<button class="undo" data-do="undo" aria-label="Undo delete"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4 3.5 8.5 8 13M4 8.5h10a5.5 5.5 0 0 1 0 11H8"/></svg></button>':'')+(st?'':'<button data-do="settings">Settings</button>'));
+  var list=visible(),n=countNew(),st=ui.stage&&STAGES[ui.stage].name,h=header(st||'Open Alex Monitor',st?({first:'Swipe right for Second pass, left to delete',second:'Swipe right for Retain, left to delete'}[ui.stage]||'Swipe left to delete'):checking?'Checking OpenAlex\u2026':LAST?'Checked '+niceTime(LAST):'Not checked yet',(st?'':'<button class="undo" data-do="about" aria-label="About this app"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M12 11v6M12 7.2v.1"/></svg></button>')+(UNDO.length?'<button class="undo" data-do="undo" aria-label="Undo delete"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4 3.5 8.5 8 13M4 8.5h10a5.5 5.5 0 0 1 0 11H8"/></svg></button>':'')+(st?'':'<button data-do="settings">Settings</button>'));
   if(!st&&!S.length&&!A.size)return h+'<main>'+warnings()+'<div class="empty"><b>No searches yet</b>Add a search. From today on, OAM shows you new articles that match it.<button class="main wide" data-do="add">Add a search</button></div></main>';
   h+='<div class="filters"><select data-set="search" aria-label="Search">'+searchMenu()+'</select>'+
     '<select data-set="show" aria-label="Show">'+opt('all','All',ui.show)+opt('new','New ('+n+')',ui.show)+'</select>'+
@@ -729,7 +730,7 @@ V.about=function(){
   return header('About this app')+'<main class="pad about"><h2>What it does</h2><p>Open Alex Monitor watches OpenAlex, a free index of the world\u2019s research, for new publications on your topics. You screen what it finds, then export it to a .enw bibliography file.</p>'+
     '<h2>How it works</h2><ol class="plain"><li><b>Search.</b> Save a Boolean search. It finds work published on or after its start date, which is the day you made it unless you change it.</li>'+
     '<li><b>Check.</b> OAM looks when you open it and when you tap Check now, not in between. It asks for everything since the start date each time, so papers that reach OpenAlex late are still caught.</li>'+
-    '<li><b>Screen.</b> Swipe a card left to delete it, or right to move it to First pass, then Second pass. Tick several cards to move them together. Add tags of your own.</li>'+
+    '<li><b>Screen.</b> Swipe a card left to delete it, or right to move it to First pass, Second pass, then Retain. Tick several cards to move them together. Add tags of your own.</li>'+
     '<li><b>Export.</b> Tick articles and tap Export to email them as an .enw file, or save the file. They then move to the search\u2019s archive.</li></ol>'+
     '<h2>Good to know</h2><ul class="plain"><li>Undo brings back your last three deletions. Reset, in Settings, goes back to your last Check now.</li>'+
     '<li>The Searches page counts what was found, excluded and kept, for a systematic review.</li>'+
@@ -755,7 +756,7 @@ V.article=function(){
   var a=A.get(ui.id);if(!a)return header('Article')+'<main class="pad"><p>This article is no longer saved.</p></main>';
   var f=ui.find&&found(a),m=f?f.marks:[],bits=[hostName(a),a.volume&&(a.volume+(a.issue?'('+a.issue+')':'')),a.first&&(a.last&&a.last!==a.first?a.first+'\u2013'+a.last:a.first)].filter(Boolean).join(', ');
   var link=a.doi?'https://doi.org/'+encodeURI(a.doi):a.link;
-  // Opened from First or Second pass, the whole page swipes as its card does.
+  // Opened from First pass, Second pass or Retain, the whole page swipes as its card does.
   var top=ui.stage?header('Article',STAGES[ui.stage].name)+'<main class="page"><div class="swipe"><div class="sheet" data-card="'+esc(a.id)+'"><p class="hint cue">'+(nextStage(a)?'Swipe left to delete, right for '+nextStage(a)+'.':'Swipe left to delete.')+'</p>':header('Article')+'<main class="pad">',end=ui.stage?'</div></div></main>':'</main>';
   return top+'<p class="title"><b>'+marked(a.title,m[0])+'</b></p><p>'+(marked(partsOf(a)[1],m[1])||'No author given')+'</p><p class="hint">'+esc(bits)+'<br>'+esc(niceDate(a.date))+' \u00b7 '+(a.type==='book-chapter'?'Book chapter':a.type==='review'?'Review':'Article')+(a.sent?' \u00b7 '+sentText(a):'')+'</p>'+
     (link?'<p><a href="'+esc(link)+'" target="_blank" rel="noopener noreferrer">'+(a.doi?'Open doi.org/'+esc(a.doi):'Open the article\u2019s page')+'</a></p>':'')+
@@ -767,27 +768,27 @@ V.tagticked=function(){
 };
 function numbersTable(id){
   var n=reviewNumbers(id),row=function(t,v,sub){return '<tr'+(sub?' class="sub"':'')+'><th scope="row">'+t+'</th><td>'+v.toLocaleString('en-AU')+'</td></tr>';};
-  return '<table class="nums">'+row('Retrieved',n.retrieved)+(id?'':row('Found by more than one search',n.shared,true))+row('Still to screen',n.waiting,true)+row('Excluded at first pass',n.excluded,true)+row('Retained at first pass',n.retained)+row('Still to read',n.toread,true)+row('Excluded at second pass',n.excluded2,true)+row('Retained at second pass',n.retained2)+row('Excluded later',n.later,true)+row('Exported',n.exported)+'</table>';
+  return '<table class="nums">'+row('Retrieved',n.retrieved)+(id?'':row('Found by more than one search',n.shared,true))+row('Still to screen',n.waiting,true)+row('Excluded at first pass',n.excluded,true)+row('Retained at first pass',n.retained)+row('Still to read',n.toread,true)+row('Excluded at second pass',n.excluded2,true)+row('Retained at second pass',n.retained2)+row('Still to decide',n.todecide,true)+row('Excluded later',n.later,true)+row('Retained',n.final)+row('Exported',n.exported)+'</table>';
 }
 function foldTop(id,name){var open=ui.open.has(id);return '<div class="item"><button class="fold" data-do="fold" data-id="'+esc(id)+'" aria-expanded="'+open+'"><span>'+esc(name)+'</span><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>';}
 V.searches=function(){
   return header('Searches')+'<main class="pad"><button class="main wide first" data-do="add">Add a search</button>'+(S.length?'<div class="links"><button data-do="collapseall">Collapse all</button>|<button data-do="expandall">Expand all</button></div>':'')+S.map(function(s){
     var open=ui.open.has(s.id),top=foldTop(s.id,s.name);
     if(!open)return top+'</div>';
-    var n=0,k=0,f=0,g=0;A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.sent)k++;else if(a.pass===2)g++;else if(a.pass)f++;else n++;});
-    var where=[plural(n,'article')].concat(f?f+' in First pass':[],g?g+' in Second pass':[],k?k+' in the archive':[]),last=where.pop();
+    var n=0,k=0,f=0,g=0,t=0;A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.sent)k++;else if(a.pass===3)t++;else if(a.pass===2)g++;else if(a.pass)f++;else n++;});
+    var where=[plural(n,'article')].concat(f?f+' in First pass':[],g?g+' in Second pass':[],t?t+' in Retain':[],k?k+' in the archive':[]),last=where.pop();
     return top+'<div class="q">'+esc(s.words)+'</div><p class="hint">Since '+esc(niceDate(s.since))+' \u00b7 '+(where.length?where.join(', ')+' and ':'')+last+' \u00b7 '+(s.lang==='en'?'English':'Any language')+'</p>'+numbersTable(s.id)+'<div class="row"><button data-do="edit" data-id="'+esc(s.id)+'">Edit</button><button class="danger" data-do="delete" data-id="'+esc(s.id)+'">Delete</button></div></div>';}).join('')+(S.length>1?foldTop('all','All searches together')+(ui.open.has('all')?numbersTable(''):'')+'</div>':'')+'</main>';
 };
 V.remove=function(){
   var s=S.find(function(x){return x.id===ui.id;});if(!s)return V.searches();
-  var c=searchContents(s),n=[0,0,0,0],tagged=c.only.filter(function(a){return a.tags.length;}).length,rest=c.only.length-c.keep.length,off=sending?' disabled':'';
-  c.only.forEach(function(a){n[a.sent?3:a.pass===2?2:a.pass?1:0]++;});
-  var lines=['the List','First pass','Second pass','the archive'].map(function(t,i){return n[i]?plural(n[i],'article')+' in '+t:'';}).filter(Boolean);
+  var c=searchContents(s),n=[0,0,0,0,0],tagged=c.only.filter(function(a){return a.tags.length;}).length,rest=c.only.length-c.keep.length,off=sending?' disabled':'';
+  c.only.forEach(function(a){n[a.sent?4:+(a.pass||0)]++;});
+  var lines=['the List','First pass','Second pass','Retain','the archive'].map(function(t,i){return n[i]?plural(n[i],'article')+' in '+t:'';}).filter(Boolean);
   return header('Delete search')+'<main class="pad"><p class="title"><b>Delete \u201c'+esc(s.name)+'\u201d?</b></p><p>This takes off your phone:</p><ul class="plain">'+lines.concat('the search and its review numbers').map(function(t){return '<li>'+t+'</li>';}).join('')+'</ul>'+
     (tagged?'<p>'+plural(tagged,'of these articles has','of these articles have')+' tags.</p>':'')+
     (c.shared.length?'<p>'+plural(c.shared.length,'article')+' also found by another search will stay there.</p>':'')+
     '<button class="danger full wide" data-do="deleteall"'+off+'>'+(c.only.length?'Delete search and everything in it':'Delete search')+'</button>'+
-    (c.keep.length?'<button class="danger wide" data-do="deletekeep"'+off+'>Delete search, keep screened articles</button><p class="hint">Keeps the '+plural(c.keep.length,'article')+' with a tag, or in First pass, Second pass or the archive.'+(rest?' The other '+(rest===1?'one goes':rest.toLocaleString('en-AU')+' go')+'.':'')+' The review numbers still go.</p>':'')+
+    (c.keep.length?'<button class="danger wide" data-do="deletekeep"'+off+'>Delete search, keep screened articles</button><p class="hint">Keeps the '+plural(c.keep.length,'article')+' with a tag, or in First pass, Second pass, Retain or the archive.'+(rest?' The other '+(rest===1?'one goes':rest.toLocaleString('en-AU')+' go')+'.':'')+' The review numbers still go.</p>':'')+
     '<button class="wide" data-do="back">Cancel</button><p class="hint">Reset, in Settings, can bring everything back until you next tap Check now.</p></main>';
 };
 V.edit=function(){
@@ -797,7 +798,7 @@ V.edit=function(){
     '<p class="hint">Use AND, OR, NOT, brackets, and quotation marks for an exact phrase. princip* finds principal and principals. It looks in titles, abstracts and keywords.</p>'+
     '<span class="fld">Show</span>'+TYPES.map(function(t){return '<label class="chk"><input type="checkbox" data-type="'+t[0]+'"'+(d.types.indexOf(t[0])>=0?' checked':'')+'>'+t[1]+'</label>';}).join('')+
     '<label class="chk"><input type="checkbox" id="slang"'+(d.lang==='en'?' checked':'')+'>English only</label>'+
-    (d.id?'<label class="fld" for="ssince">Start date</label><input type="date" id="ssince" max="'+today()+'" value="'+esc(d.since)+'"><p class="hint">Only articles published on or after this date appear. An earlier date looks for older articles. A later one takes older articles out of the list, except tagged ones and those in First pass, Second pass or the archive.</p>':'<p class="hint">Only articles published from today, '+esc(niceDate(d.since))+', will appear.</p>')+
+    (d.id?'<label class="fld" for="ssince">Start date</label><input type="date" id="ssince" max="'+today()+'" value="'+esc(d.since)+'"><p class="hint">Only articles published on or after this date appear. An earlier date looks for older articles. A later one takes older articles out of the list, except tagged ones and those in First pass, Second pass, Retain or the archive.</p>':'<p class="hint">Only articles published from today, '+esc(niceDate(d.since))+', will appear.</p>')+
     '<button class="main wide" data-do="savesearch"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking the words\u2026':'Save')+'</button></main>';
 };
 V.export=function(){
@@ -819,7 +820,7 @@ V.settings=function(){
     '<h2>Email</h2><p><a href="'+SETUP_URL+'" target="_blank" rel="noopener noreferrer">How to set up your Google script</a></p><label class="fld" for="u">Script address</label><input type="url" id="u" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/\u2026/exec" value="'+esc(SET.scriptUrl)+'">'+
     '<label class="fld" for="p">Passphrase</label><div class="secret"><input type="'+(ui.eye?'text':'password')+'" id="p" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="'+esc(SET.passphrase)+'"><button type="button" class="eye" data-do="eye" aria-label="'+(ui.eye?'Hide':'Show')+' passphrase">'+eyeIcon(ui.eye)+'</button></div><p class="hint">These stay on this phone.</p>'+
     '<button class="main wide" data-do="saveset">Save</button><button class="wide" data-do="testlink"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking\u2026':'Save and check the email link')+'</button>'+
-    '<h2>Reset</h2><button class="danger wide" data-do="reset"'+(checking||sending?' disabled':'')+'>Reset</button><p class="hint">Undoes everything you have done since you last tapped Check now: tags, deletions, First and Second pass swipes, and read and sent marks. Deleted searches come back. New or edited searches, and settings, stay as they are.</p></main>';
+    '<h2>Reset</h2><button class="danger wide" data-do="reset"'+(checking||sending?' disabled':'')+'>Reset</button><p class="hint">Undoes everything you have done since you last tapped Check now: tags, deletions, swipes to First pass, Second pass and Retain, and read and sent marks. Deleted searches come back. New or edited searches, and settings, stay as they are.</p></main>';
 };
 function render(){
   var m=document.querySelector('main'),y=m?m.scrollTop:0,same=document.body.dataset.view===ui.view,keepVal=same&&ui.view!=='list'?Array.from(document.querySelectorAll('#app input[id],#app textarea[id]')).map(function(e){return [e.id,e.type==='checkbox'?e.checked:e.value];}):[];
@@ -855,7 +856,7 @@ var DO={
   more:function(){ui.limit+=80;render();},
   undo:function(){
     var a=UNDO[UNDO.length-1],n=a?UNDO.length-undoFrom(UNDO.length):0;undoDelete();render();
-    if(n>1||a&&!inScope(a))toast('Put back '+(n>1?plural(n,'article')+' ':'')+'in '+(a.sent?'the archive':a.pass?(a.pass===2?'Second pass':'First pass'):'the List'));
+    if(n>1||a&&!inScope(a))toast('Put back '+(n>1?plural(n,'article')+' ':'')+'in '+placeOf(a));
   },
   findclear:function(){setFind('');render();$('find').focus();},
   about:function(){go('about');},
@@ -936,7 +937,7 @@ document.addEventListener('input',function(e){if(e.target.id==='find'){ui.typed=
 document.addEventListener('submit',function(e){e.preventDefault();var b=$('find');if(!b)return;b.blur();setFind(b.value);render();document.querySelector('main').scrollTop=0;});
 document.addEventListener('keydown',function(e){if(e.key==='Enter'&&e.target.id==='newtag'){e.preventDefault();addNewTag();}});
 
-/* ---------- swipe a card left: read, and deleted. Swipe it right: on to First pass, then Second pass. The message after a reset is swiped away the same way. ---------- */
+/* ---------- swipe a card left: read, and deleted. Swipe it right: on to First pass, Second pass, then Retain. The message after a reset is swiped away the same way. ---------- */
 // The find box keeps the cursor after the keyboard closes, and render() gives it back, which brings the keyboard up again.
 // So the box lets go when a card is swiped, when anything outside it is tapped, and when the keyboard is put away.
 function leaveFind(){var e=document.activeElement;if(e&&e.id==='find')e.blur();}
@@ -950,7 +951,7 @@ function endDrag(e){
   eachCard(d,function(c){c.classList.remove('drag');});
   if(e.type==='pointerup'&&d.far&&d.card.isConnected){eachCard(d,function(c){c.style.transform='translateX('+(d.right?101:-101)+'%)';});setTimeout(function(){
     var n=d.ids.length,to=d.right?nextStage(A.get(d.id)):'';if(d.id==='note')note=null;else if(d.right)passArticles(d.ids);else deleteArticles(d.ids);
-    if(ui.view==='article'){toast(d.right?'Moved to Second pass':'Deleted');back();}else{render();if(n>1)toast(d.right?'Moved '+plural(n,'article')+' to '+to:'Deleted '+plural(n,'article'));}},140);return;}
+    if(ui.view==='article'){toast(d.right?'Moved to '+to:'Deleted');back();}else{render();if(n>1)toast(d.right?'Moved '+plural(n,'article')+' to '+to:'Deleted '+plural(n,'article'));}},140);return;}
   eachCard(d,function(c){c.style.transform='';});setTimeout(function(){eachCard(d,function(c,box){if(box)box.classList.remove('going','far','right','many');});},140);
 }
 document.addEventListener('pointerdown',function(e){
@@ -963,7 +964,7 @@ document.addEventListener('pointermove',function(e){
   if(drag.held)return;
   if(!drag.on){if(ui.view==='article'&&!window.getSelection().isCollapsed){drag=null;return;}   // words are being selected
     if(dy>10&&dy>=Math.abs(dx)){drag=null;return;}if(Math.abs(dx)<10)return;
-    var a=A.get(drag.id);drag.on=true;leaveFind();if(dx>0&&!nextStage(a)){drag.held=true;return;}   // the reset message, archived cards and Second pass only go left
+    var a=A.get(drag.id);drag.on=true;leaveFind();if(dx>0&&!nextStage(a)){drag.held=true;return;}   // the reset message, archived cards and Retain only go left
     drag.right=dx>0;drag.ids=swiped(drag.id);var n=drag.ids.length,on=new Set(drag.ids);
     if(n>1)drag.cards=Array.from(document.querySelectorAll('main [data-card]')).filter(function(c){return on.has(c.dataset.card);});
     eachCard(drag,function(c,b){if(drag.right)b.dataset.right=nextStage(a)+(n>1?' ('+n+')':'');else b.dataset.left='Delete ('+n+')';b.classList.toggle('many',n>1);b.classList.toggle('right',drag.right);c.classList.add('drag');b.classList.add('going');});}

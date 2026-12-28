@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 2.10.0**: Retain is the final store. Swipe a Second pass card, or its article page, right to put it there. The review numbers show how many are still to decide and how many are retained.
 - **Version 2.9.1**: The page about the app says that you export to a .enw bibliography file.
 - **Version 2.9.0**: An information button at the top of the list opens a page on what the app does and how it works.
 - **Version 2.8.0**: The Passphrase box in Settings has an eye. Tap it to show the passphrase, and again to hide it.
