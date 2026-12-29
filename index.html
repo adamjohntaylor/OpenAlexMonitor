@@ -105,7 +105,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.11.0';
+var APP_VERSION='2.12.0';
 var SETUP_URL='https://github.com/adamjohntaylor/OpenAlexMonitor/blob/main/apps-script/SETUP.md';   // linked from Settings
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
@@ -137,6 +137,38 @@ function saveFailed(){storageBad=true;render();}
 function putMeta(k,v){return tx('meta','readwrite',function(s){s.put(v,k);}).catch(saveFailed);}
 function putArticles(list){return tx('articles','readwrite',function(s){list.forEach(function(a){if(!GONE.has(a.id))s.put(a);});}).catch(saveFailed);}
 function dropArticles(ids){return tx('articles','readwrite',function(s){ids.forEach(function(i){s.delete(i);});}).catch(saveFailed);}
+// Each search keeps its own copy of an article, and so its own decisions about it. The first search to find an article has it
+// under its OpenAlex ID, and any other under that ID, "~" and the search's own id. "searches" holds the one search, or none if it was deleted.
+function baseId(id){return id.split('~')[0];}
+// For one search: gives the ID its copy of an article has, or should have. A copy whose search was deleted is taken over, so what was swiped away stays deleted.
+function idsFor(s){
+  var live=new Set(S.map(function(x){return x.id;})),mine=new Map(),free=new Map(),taken=new Set();
+  GONE.forEach(function(id){if(!LOG.has(id))free.set(baseId(id),id);});
+  LOG.forEach(function(e,id){
+    if(e.s.indexOf(s.id)>=0){if(!mine.has(baseId(id)))mine.set(baseId(id),id);}
+    else if(e.s.some(function(i){return live.has(i);}))taken.add(id);
+    else if(GONE.has(id)||A.has(id))free.set(baseId(id),id);
+  });
+  return function(id){return mine.get(id)||free.get(id)||(taken.has(id)?id+'~'+s.id:id);};
+}
+// Before 2.12.0 searches shared one copy. The decisions stay with the search that found the article first, and the others get an unscreened copy.
+// Those already deleted come back for the other searches at the next check.
+function splitShared(){
+  var live=new Set(S.map(function(x){return x.id;})),added=[],changed=[],logged=false;
+  Array.from(A.values()).forEach(function(a){
+    if(a.searches.length<2)return;
+    a.searches.slice(1).forEach(function(i){var id=baseId(a.id)+'~'+i;if(A.has(id)||GONE.has(id))return;var c=Object.assign(copy(a),{id:id,searches:[i],tags:[],seen:false,sent:null});delete c.pass;A.set(id,c);added.push(c);});
+    a.searches=a.searches.slice(0,1);changed.push(a);
+  });
+  UNDO.forEach(function(a){if(a.searches.length>1){a.searches=a.searches.slice(0,1);logged=true;}});
+  LOG.forEach(function(e,id){
+    var by=e.s.filter(function(i){return live.has(i);}),a=A.get(id);if(by.length<2)return;
+    e.s=[a&&a.searches.length?a.searches[0]:by[0]];logged=true;
+  });
+  added.forEach(function(a){var e=logOf(a.id);e.d=a.date;if(e.s.indexOf(a.searches[0])<0)e.s.push(a.searches[0]);});
+  if(!added.length&&!changed.length&&!logged)return null;
+  return saveDeleted(function(s,m){added.concat(changed).forEach(function(a){s.put(a);});m.put(LOG,'log');});
+}
 // The ID is remembered in the same step, because every check asks OpenAlex for the same articles again.
 // The last three deletions are kept whole, so that they can be put back. Articles swiped away together share a "batch"
 // in UNDO, and count as one deletion.
@@ -159,18 +191,19 @@ function deleteArchive(list){
   list.forEach(function(a){A.delete(a.id);ticks.delete(a.id);GONE.add(a.id);});
   return saveDeleted(function(s){list.forEach(function(a){s.delete(a.id);});});
 }
-// What deleting a search would do: "only" are the articles no other search found, "shared" the rest, and "keep" those
-// of "only" that have been tagged, moved to First pass, Second pass or Retain, or archived.
+// What deleting a search would do: "all" are its articles, "shared" those of them another search has its own copy of, and "keep" those
+// that have been tagged, moved to First pass, Second pass or Retain, or archived.
 function searchContents(s){
-  var c={only:[],shared:[],keep:[]};
-  A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;if(a.searches.length>1){c.shared.push(a);return;}c.only.push(a);if(a.tags.length||a.sent||a.pass)c.keep.push(a);});
+  var c={all:[],shared:[],keep:[]},other=new Set();
+  A.forEach(function(a){if(a.searches.length&&a.searches[0]!==s.id)other.add(baseId(a.id));});
+  A.forEach(function(a){if(a.searches.indexOf(s.id)<0)return;c.all.push(a);if(other.has(baseId(a.id)))c.shared.push(a);if(a.tags.length||a.sent||a.pass)c.keep.push(a);});
   return c;
 }
-// Deletes a search, and either all the articles only it found, or all but "keep". Their IDs do not go into GONE, so the same
+// Deletes a search, and either all its articles, or all but "keep". Their IDs do not go into GONE, so the same
 // search made again finds them again. When all go, their marks in LOG go too, so that they would be counted as unscreened.
 // POINT is not touched: Reset brings everything back, until the next tap on Check now.
 function deleteSearch(s,all){
-  var c=searchContents(s),gone=all?c.only:c.only.filter(function(a){return c.keep.indexOf(a)<0;}),kept=c.shared.concat(all?[]:c.keep);
+  var c=searchContents(s),gone=all?c.all:c.all.filter(function(a){return c.keep.indexOf(a)<0;}),kept=all?[]:c.keep;
   S=S.filter(function(x){return x!==s;});
   kept.forEach(function(a){a.searches.splice(a.searches.indexOf(s.id),1);});
   gone.forEach(function(a){A.delete(a.id);ticks.delete(a.id);if(all){var e=logOf(a.id);e.p=e.x=false;delete e.q;delete e.r;}});
@@ -196,10 +229,15 @@ function flagsNow(){var f={};LOG.forEach(function(e,id){if(e.p||e.x)f[id]=(e.p?1
 // The numbers for one search, or for all of them together, each article counted once.
 function reviewNumbers(id){
   var live=new Set(S.map(function(s){return s.id;})),n={retrieved:0,shared:0,waiting:0,excluded:0,retained:0,toread:0,excluded2:0,retained2:0,todecide:0,later:0,final:0,exported:0};
+  // Together, an article is counted where the search that took it furthest left it.
+  var one=new Map(),rank=function(e,gone){return e.x?7:e.r?(gone?4:6):e.q?(gone?4:5):e.p?(gone?2:3):gone?0:1;};
   LOG.forEach(function(e,a){
     var by=e.s.filter(function(i){return live.has(i);});if(id?by.indexOf(id)<0:!by.length)return;
-    n.retrieved++;if(by.length>1)n.shared++;
-    var gone=GONE.has(a);if(!e.p&&!e.x){if(gone)n.excluded++;else n.waiting++;return;}
+    var k=id?a:baseId(a),r=rank(e,GONE.has(a)),o=one.get(k);if(!o)one.set(k,o={n:0,r:-1});o.n+=by.length;if(r>o.r){o.r=r;o.e=e;o.gone=GONE.has(a);}
+  });
+  one.forEach(function(o){
+    var e=o.e,gone=o.gone;n.retrieved++;if(o.n>1)n.shared++;
+    if(!e.p&&!e.x){if(gone)n.excluded++;else n.waiting++;return;}
     n.retained++;if(!e.q&&!e.x){if(gone)n.excluded2++;else n.toread++;return;}
     n.retained2++;if(e.x)n.exported++;if(gone&&!e.x)n.later++;else if(e.r||e.x)n.final++;else n.todecide++;
   });
@@ -241,6 +279,7 @@ async function resetToPoint(){
   POINT.articles.forEach(function(a){A.set(a.id,copy(a));});
   if(!POINT.flags){POINT.flags={};POINT.articles.forEach(function(a){if(a.pass||a.sent)POINT.flags[a.id]=(a.pass?1:0)+(a.sent?2:0);});}   // made before 2.1.0
   LOG.forEach(function(e,id){var f=POINT.flags[id]||0;e.p=!!(f&1);e.x=!!(f&2);e.q=!!(f&4);e.r=!!(f&8);});
+  await splitShared();   // the copy may be from before 2.12.0
   await saveDeleted(function(s,m){m.put(LOG,'log');s.clear();A.forEach(function(a){s.put(a);});m.put(S,'searches');m.put(POINT,'point');});
 }
 async function loadAll(){
@@ -252,10 +291,10 @@ async function loadAll(){
   SET=Object.assign(SET,await tx('meta','readonly',function(s){return s.get('settings');}));
   LAST=(await tx('meta','readonly',function(s){return s.get('lastCheck');}))||null;
   PENDING=(await tx('meta','readonly',function(s){return s.get('pendingSend');}))||null;
-  LOG=(await tx('meta','readonly',function(s){return s.get('log');}))||new Map();await catchUpLog();
+  LOG=(await tx('meta','readonly',function(s){return s.get('log');}))||new Map();await splitShared();await catchUpLog();
   POINT=(await tx('meta','readonly',function(s){return s.get('point');}))||null;
   if(!POINT){POINT=makePoint();await tx('meta','readwrite',function(s){s.put(POINT,'point');s.delete('day');s.delete('dayStart');}).catch(saveFailed);}   // first run, or an update from 1.2.0 or earlier
-  if(!(await tx('meta','readonly',function(s){return s.get('format');})))await putMeta('format',1);
+  if((await tx('meta','readonly',function(s){return s.get('format');}))!==2)await putMeta('format',2);
 }
 
 /* ---------- the search words ---------- */
@@ -463,16 +502,16 @@ function fromOpenAlex(w){
 }
 // Saves one page of results. Deleted articles stay deleted. Details are refreshed; tags, "seen" and "sent" are never touched.
 async function keep(s,results){
-  var changed=[],fresh=0;
+  var changed=[],fresh=0,idOf=idsFor(s);
   results.forEach(function(w){
-    var n=fromOpenAlex(w);if(!n.date||n.date<s.since)return;
+    var n=fromOpenAlex(w);if(!n.date||n.date<s.since)return;n.id=idOf(n.id);
     var e=logOf(n.id);e.d=n.date;if(e.s.indexOf(s.id)<0)e.s.push(s.id);
     if(GONE.has(n.id))return;
     var old=A.get(n.id);
     if(!old){n.searches=[s.id];n.tags=[];n.seen=false;n.sent=null;n.found=new Date().toISOString();A.set(n.id,n);changed.push(n);fresh++;return;}
     var before=JSON.stringify(old);
     Object.keys(n).forEach(function(k){old[k]=n[k];});
-    if(old.searches.indexOf(s.id)<0)old.searches.push(s.id);
+    if(old.searches.indexOf(s.id)<0)old.searches=[s.id];
     if(JSON.stringify(old)!==before)changed.push(old);
   });
   if(changed.length){addToPoint(changed);await putArticles(changed);}
@@ -556,10 +595,16 @@ function bookTitle(a){  // for a chapter, OpenAlex may give only the name of the
 function hostName(a){return (a.type==='book-chapter'&&bookTitle(a))||a.source||a.rawSource;}
 // The name of each search that found the article, then its tags. Ibidem separates keywords with ; so a name cannot hold one.
 function keywordsOf(a){
-  var names=S.filter(function(s){return a.searches.indexOf(s.id)>=0;}).map(function(s){return s.name.replace(/\s*;\s*/g,', ');}),had=new Set();
+  var b=baseId(a.id),by=function(id,i){var e=LOG.get(id);return !!e&&e.s.indexOf(i)>=0;};
+  var names=S.filter(function(s){return a.searches.indexOf(s.id)>=0||by(b,s.id)||by(b+'~'+s.id,s.id);}).map(function(s){return s.name.replace(/\s*;\s*/g,', ');}),had=new Set();
   return names.concat(a.tags).filter(function(k){k=k.toLowerCase();return !had.has(k)&&had.add(k);});
 }
+// Two searches' copies of one article make one record, with the tags of both.
+function oneEach(list){
+  var m=new Map();list.forEach(function(a){var b=baseId(a.id),o=m.get(b);m.set(b,o?Object.assign({},o,{tags:o.tags.concat(a.tags)}):a);});return Array.from(m.values());
+}
 function buildFile(list){
+  list=oneEach(list);
   var changes=new Map(),names=[],gaps=[];changes.lost=new Set();
   var recs=list.map(function(a){
     var L=[],chapter=a.type==='book-chapter',put=function(t,v){v=toIbidem(v||'',changes).replace(/\s+/g,' ').trim();if(v)L.push('%'+t+' '+v);};
@@ -606,9 +651,9 @@ async function sendEmail(){
   // The same unsent batch keeps its id, so a retry cannot email it twice.
   if(!PENDING||PENDING.data!==data){PENDING={id:newId(),data:data,name:fileName()};await putMeta('pendingSend',PENDING);}
   try{
-    var r=await callScript({action:'send',id:PENDING.id,filename:PENDING.name,data:data,count:list.length});
+    var r=await callScript({action:'send',id:PENDING.id,filename:PENDING.name,data:data,count:oneEach(list).length});
     await markSent(list,'email');
-    sendNote={good:true,text:(r.repeat?'Already sent the first time you tapped, so it was not sent again: ':'Sent: ')+PENDING.name+', '+plural(list.length,'article')+'. Now in the archive.'};
+    sendNote={good:true,text:(r.repeat?'Already sent the first time you tapped, so it was not sent again: ':'Sent: ')+PENDING.name+', '+plural(oneEach(list).length,'article')+'. Now in the archive.'};
     PENDING=null;await putMeta('pendingSend',null);ticks.clear();
   }catch(e){sendNote={bad:true,text:e instanceof Trouble?e.text:'Something went wrong: '+e.message};}
   sending=false;render();
@@ -620,7 +665,7 @@ function download(list,name){
 async function saveFile(){
   var list=exportList();if(!list.length)return;
   var name=fileName();download(list,name);
-  await markSent(list,'file');ticks.clear();sendNote={good:true,text:'Saved '+name+' to this phone\u2019s Downloads. You can attach it to an email in Gmail. '+(list.length===1?'The article is':'The articles are')+' now in the archive.'};render();
+  await markSent(list,'file');ticks.clear();sendNote={good:true,text:'Saved '+name+' to this phone\u2019s Downloads. You can attach it to an email in Gmail. '+(oneEach(list).length===1?'The article is':'The articles are')+' now in the archive.'};render();
 }
 function markSent(list,how){var at=new Date().toISOString();list.forEach(function(a){a.sent={at:at,how:how};delete a.pass;a.seen=true;logOf(a.id).x=true;});saveLog();return putArticles(list);}
 
@@ -688,6 +733,7 @@ function marked(text,m,piece){
 function exportList(){return ui.exp.map(function(i){return A.get(i);}).filter(Boolean);}
 function countNew(){var n=0;A.forEach(function(a){if(!a.seen&&(ui.stage?STAGES[ui.stage].is(a):!a.sent&&!a.pass))n++;});return n;}
 function who(a){var n=a.authors.map(function(x){return x.n;});return n.length?(n.length>3?n.slice(0,2).join(', ')+' and '+(n.length-2)+' others':n.join(', ')):'No author given';}
+function searchName(a){var s=S.find(function(x){return x.id===a.searches[0];});return s?s.name:'a deleted search';}
 function sentText(a){return a.sent?'<span class="sent">'+(a.sent.how==='email'?'Sent':'Saved to file')+' '+esc(niceTime(a.sent.at).split(',')[0])+'</span>':'';}
 // Above the cards: how many there are now, with the current filters. Worked out each time, so it follows every change.
 function countLine(n,count){
@@ -705,9 +751,11 @@ V.list=function(){
   h+='<div class="filters"><select data-set="search" aria-label="Search">'+searchMenu()+'</select>'+
     '<select data-set="show" aria-label="Show">'+opt('all','All',ui.show)+opt('new','New ('+n+')',ui.show)+'</select>'+
     '<select data-set="tag" aria-label="Tag">'+tagMenu()+'</select></div>'+finder()+'<main>'+warnings()+(FOUND.error&&ui.find?msg({bad:true,text:FOUND.error}):'')+(ui.find&&!FOUND.error?'<div class="links"><button data-do="matching" data-exact="0" aria-pressed="'+!ui.exact+'">Stemming</button>|<button data-do="matching" data-exact="1" aria-pressed="'+ui.exact+'">Exact</button></div>':'')+countLine(st&&note&&note.plain?null:note,list.length)+archiveButtons()+(list.length?'<div class="links"><button data-do="tickall">Select all</button>|<button data-do="untick">Unselect all</button></div>':'');
+  // With all searches on show, an article that two of them found has two cards, so each says which search it is for.
+  var copies={};if(!ui.search)list.forEach(function(a){var b=baseId(a.id);copies[b]=(copies[b]||0)+1;});
   h+=list.slice(0,ui.limit).map(function(a){var on=ticks.has(a.id),f=ui.find&&found(a),m=f?f.marks:[],all=a.authors.length<=3&&a.authors.length>0;
     return '<div class="swipe"><div class="card'+(a.seen?' seen':'')+(on?' on':'')+'" data-card="'+esc(a.id)+'"><label><input type="checkbox" data-tick="'+esc(a.id)+'"'+(on?' checked':'')+' aria-label="Tick '+esc(a.title)+'"></label><button class="open" data-do="open" data-id="'+esc(a.id)+'"><b>'+(a.seen?'':'<span class="new">NEW</span>')+marked(a.title,m[0])+'</b>'+
-      '<span class="meta">'+(all?marked(who(a),m[1]):esc(who(a))+(f&&f.snip[1]?': '+marked(partsOf(a)[1],m[1],f.snip[1]):''))+'</span><span class="meta">'+[marked(hostName(a),m[2]),esc(niceDate(a.date))].filter(Boolean).join(' \u00b7 ')+(a.sent?' \u00b7 '+sentText(a):'')+'</span>'+
+      '<span class="meta">'+(all?marked(who(a),m[1]):esc(who(a))+(f&&f.snip[1]?': '+marked(partsOf(a)[1],m[1],f.snip[1]):''))+'</span><span class="meta">'+[marked(hostName(a),m[2]),esc(niceDate(a.date))].filter(Boolean).join(' \u00b7 ')+(a.sent?' \u00b7 '+sentText(a):'')+'</span>'+(copies[baseId(a.id)]>1?'<span class="meta">Found by '+esc(searchName(a))+'</span>':'')+
       (a.tags.length?'<span class="tags">'+a.tags.map(function(t,i){return '<span class="tag">'+marked(t,m[4+i])+'</span>';}).join('')+'</span>':'')+(f&&f.snip[3]?'<span class="meta snip">'+marked(a.abstract,m[3],f.snip[3])+'</span>':'')+'</button></div></div>';}).join('');
   if(!list.length&&!(ui.find&&FOUND.error))h+='<div class="empty"><b>'+(checking&&!st?'Checking\u2026':'Nothing to show')+'</b>'+(st&&!inStage(ui.stage).length?st+' is empty.':checking?'':ui.find?'No cards here match \u201c'+esc(ui.find)+'\u201d.':ui.tag||ui.search||ui.show==='new'?'No saved articles match these filters.':GONE.size||A.size?'You have no articles left here. OAM looks again each time you open it.':'No articles have been published since you set this up. OAM looks again each time you open it.')+'</div>';
   if(list.length>ui.limit)h+='<button class="wide" data-do="more">Show more ('+(list.length-ui.limit)+' left)</button>';
@@ -732,7 +780,7 @@ V.about=function(){
     '<li><b>Check.</b> OAM looks when you open it and when you tap Check now, not in between. It asks for everything since the start date each time, so papers that reach OpenAlex late are still caught.</li>'+
     '<li><b>Screen.</b> Swipe a card left to delete it, or right to move it to First pass, Second pass, then Retain. Tick several cards to move them together. Add tags of your own.</li>'+
     '<li><b>Export.</b> Tick articles and tap Export to email them as an .enw file, or save the file. They then move to the search\u2019s archive.</li></ol>'+
-    '<h2>Good to know</h2><ul class="plain"><li>Undo brings back your last three deletions. Reset, in Settings, goes back to your last Check now.</li>'+
+    '<h2>Good to know</h2><ul class="plain"><li>Each search keeps its own decisions, so you screen an article once in every search that finds it.</li><li>Undo brings back your last three deletions. Reset, in Settings, goes back to your last Check now.</li>'+
     '<li>The Searches page counts what was found, excluded and kept, for a systematic review.</li>'+
     '<li>Everything is stored on this phone, and saved articles can be read offline.</li></ul></main>';
 };
@@ -781,13 +829,13 @@ V.searches=function(){
 };
 V.remove=function(){
   var s=S.find(function(x){return x.id===ui.id;});if(!s)return V.searches();
-  var c=searchContents(s),n=[0,0,0,0,0],tagged=c.only.filter(function(a){return a.tags.length;}).length,rest=c.only.length-c.keep.length,off=sending?' disabled':'';
-  c.only.forEach(function(a){n[a.sent?4:+(a.pass||0)]++;});
+  var c=searchContents(s),n=[0,0,0,0,0],tagged=c.all.filter(function(a){return a.tags.length;}).length,rest=c.all.length-c.keep.length,off=sending?' disabled':'';
+  c.all.forEach(function(a){n[a.sent?4:+(a.pass||0)]++;});
   var lines=['the List','First pass','Second pass','Retain','the archive'].map(function(t,i){return n[i]?plural(n[i],'article')+' in '+t:'';}).filter(Boolean);
   return header('Delete search')+'<main class="pad"><p class="title"><b>Delete \u201c'+esc(s.name)+'\u201d?</b></p><p>This takes off your phone:</p><ul class="plain">'+lines.concat('the search and its review numbers').map(function(t){return '<li>'+t+'</li>';}).join('')+'</ul>'+
     (tagged?'<p>'+plural(tagged,'of these articles has','of these articles have')+' tags.</p>':'')+
-    (c.shared.length?'<p>'+plural(c.shared.length,'article')+' also found by another search will stay there.</p>':'')+
-    '<button class="danger full wide" data-do="deleteall"'+off+'>'+(c.only.length?'Delete search and everything in it':'Delete search')+'</button>'+
+    (c.shared.length?'<p>'+plural(c.shared.length,'article')+' also found by another search will stay in that search.</p>':'')+
+    '<button class="danger full wide" data-do="deleteall"'+off+'>'+(c.all.length?'Delete search and everything in it':'Delete search')+'</button>'+
     (c.keep.length?'<button class="danger wide" data-do="deletekeep"'+off+'>Delete search, keep screened articles</button><p class="hint">Keeps the '+plural(c.keep.length,'article')+' with a tag, or in First pass, Second pass, Retain or the archive.'+(rest?' The other '+(rest===1?'one goes':rest.toLocaleString('en-AU')+' go')+'.':'')+' The review numbers still go.</p>':'')+
     '<button class="wide" data-do="back">Cancel</button><p class="hint">Reset, in Settings, can bring everything back until you next tap Check now.</p></main>';
 };
@@ -802,7 +850,7 @@ V.edit=function(){
     '<button class="main wide" data-do="savesearch"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking the words\u2026':'Save')+'</button></main>';
 };
 V.export=function(){
-  var l=exportList(),f=l.length?buildFile(l):null,h=header('Export '+plural(l.length,'article'))+'<main class="pad">'+msg(sendNote),done=sendNote&&sendNote.good;
+  var l=oneEach(exportList()),f=l.length?buildFile(l):null,h=header('Export '+plural(l.length,'article'))+'<main class="pad">'+msg(sendNote),done=sendNote&&sendNote.good;
   if(!done)h+='<button class="main wide" data-do="send"'+(sending||!l.length?' disabled':'')+'>'+(sending?'Sending\u2026':'Email to my university address')+'</button><button class="wide" data-do="savefile"'+(sending||!l.length?' disabled':'')+'>Save file</button><p class="hint">Makes one .enw file for Ibidem. Import it with the format set to EndNote. The name of the search and your tags arrive as keywords.</p>';
   else h+='<button class="main wide" data-do="back">Done</button>';
   if(f){
@@ -912,8 +960,8 @@ var DO={
     download(l,name);toast('Saved '+name+' to Downloads, with '+plural(l.length,'article')+'.');
   },
   archivedelete:async function(b){
-    var id=archiveId(),l=archived(id),two=l.filter(function(a){return a.searches.length>1;}).length;if(!l.length)return;
-    if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';toast('Deletes '+plural(l.length,'article')+' from this phone. The review numbers stay.'+(two?' '+two+' will also go from the archive of another search.':''));setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Delete archive';}},4000);return;}
+    var id=archiveId(),l=archived(id);if(!l.length)return;
+    if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Tap again to delete';toast('Deletes '+plural(l.length,'article')+' from this phone. The review numbers stay.');setTimeout(function(){if(b.isConnected){b.dataset.sure='';b.textContent='Delete archive';}},4000);return;}
     var done=deleteArchive(l);ui.search=id;ui.show='all';ui.tag='';setFind('');render();await done;if(!storageBad)toast('Archive deleted: '+plural(l.length,'article')+'.');
   },
   // Changed in place, so the cursor and the keyboard stay as they are.

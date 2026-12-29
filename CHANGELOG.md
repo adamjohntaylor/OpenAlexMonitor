@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 2.12.0**: Each search keeps its own decisions. An article found by two searches is screened in each, so what you swipe away or move on in one no longer hides it in the other. What you had already decided stays with the search that found the article first.
 - **Version 2.11.0**: You can choose the start date when you add a search. It is today unless you change it.
 - **Version 2.10.0**: Retain is the final store. Swipe a Second pass card, or its article page, right to put it there. The review numbers show how many are still to decide and how many are retained.
 - **Version 2.9.1**: The page about the app says that you export to a .enw bibliography file.
