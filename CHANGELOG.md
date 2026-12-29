@@ -1,5 +1,6 @@
 # Changelog
 
+- **Version 2.11.0**: You can choose the start date when you add a search. It is today unless you change it.
 - **Version 2.10.0**: Retain is the final store. Swipe a Second pass card, or its article page, right to put it there. The review numbers show how many are still to decide and how many are retained.
 - **Version 2.9.1**: The page about the app says that you export to a .enw bibliography file.
 - **Version 2.9.0**: An information button at the top of the list opens a page on what the app does and how it works.

@@ -105,7 +105,7 @@ a{color:var(--navy2)}
 <div id="toast" role="status"></div>
 <script>
 'use strict';
-var APP_VERSION='2.10.0';
+var APP_VERSION='2.11.0';
 var SETUP_URL='https://github.com/adamjohntaylor/OpenAlexMonitor/blob/main/apps-script/SETUP.md';   // linked from Settings
 var SCRIPT_VERSION=2;               // the version of apps-script/Code.gs that this app needs
 var API='https://api.openalex.org/';
@@ -798,7 +798,7 @@ V.edit=function(){
     '<p class="hint">Use AND, OR, NOT, brackets, and quotation marks for an exact phrase. princip* finds principal and principals. It looks in titles, abstracts and keywords.</p>'+
     '<span class="fld">Show</span>'+TYPES.map(function(t){return '<label class="chk"><input type="checkbox" data-type="'+t[0]+'"'+(d.types.indexOf(t[0])>=0?' checked':'')+'>'+t[1]+'</label>';}).join('')+
     '<label class="chk"><input type="checkbox" id="slang"'+(d.lang==='en'?' checked':'')+'>English only</label>'+
-    (d.id?'<label class="fld" for="ssince">Start date</label><input type="date" id="ssince" max="'+today()+'" value="'+esc(d.since)+'"><p class="hint">Only articles published on or after this date appear. An earlier date looks for older articles. A later one takes older articles out of the list, except tagged ones and those in First pass, Second pass, Retain or the archive.</p>':'<p class="hint">Only articles published from today, '+esc(niceDate(d.since))+', will appear.</p>')+
+    '<label class="fld" for="ssince">Start date</label><input type="date" id="ssince" max="'+today()+'" value="'+esc(d.since)+'"><p class="hint">Only articles published on or after this date appear. '+(d.id?'An earlier date looks for older articles. A later one takes older articles out of the list, except tagged ones and those in First pass, Second pass, Retain or the archive.':'It is today unless you choose an earlier one.')+'</p>'+
     '<button class="main wide" data-do="savesearch"'+(ui.busy?' disabled':'')+'>'+(ui.busy?'Checking the words\u2026':'Save')+'</button></main>';
 };
 V.export=function(){
@@ -889,7 +889,7 @@ var DO={
   },
   savesearch:async function(){
     var d=ui.draft,c=checkWords($('swords').value);if(ui.busy)return;
-    d.name=$('sname').value.trim();d.words=$('swords').value;d.lang=$('slang').checked?'en':'';if(d.id)d.since=$('ssince').value;d.types=Array.from(document.querySelectorAll('[data-type]:checked')).map(function(e){return e.dataset.type;});
+    d.name=$('sname').value.trim();d.words=$('swords').value;d.lang=$('slang').checked?'en':'';d.since=$('ssince').value;d.types=Array.from(document.querySelectorAll('[data-type]:checked')).map(function(e){return e.dataset.type;});
     var fail=function(t){ui.err=t;ui.busy=false;render();document.querySelector('main').scrollTop=0;};
     if(c.error)return fail(c.error);
     if(!d.types.length)return fail('Tick at least one kind of article.');

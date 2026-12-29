@@ -64,7 +64,7 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   ok(!asked.length,'none of those were sent to OpenAlex');
   ok(/something odd.*suggests: write it differently/.test(await save('badword')),'OpenAlex\'s own fix is shown');await shot('2b-bad-search');
   await p.fill('#sname','School leaders and wellbeing');mode='down';ok(/could not be reached/.test(await save('leader')),'no connection while saving');ok(await p.inputValue('#sname')==='School leaders and wellbeing','typed name survives an error');mode='';
-  await p.fill('#swords','(“school leadership” OR principal*) AND (wellbeing OR burnout) NOT hospital*');await p.evaluate(()=>{ui.err='';render();document.activeElement.blur();});await shot('2-new-search');await side('edit');
+  await p.fill('#swords','(“school leadership” OR principal*) AND (wellbeing OR burnout) NOT hospital*');await p.evaluate(()=>{ui.err='';render();document.activeElement.blur();});await shot('2-new-search');await side('edit');ok(await p.inputValue('#ssince')===day(0),'a new search starts from today unless changed');
   asked=[];await tap('savesearch');await p.waitForSelector('.card');await settled();
   const q=asked.find(a=>!a.validate);ok(asked[0].validate,'checked for free first');
   ok(q.p.oql===`get works since ${day(0)} about (("school leadership" OR principal*) AND (wellbeing OR burnout) NOT hospital*) where language is en and type is (article or review or book-chapter), newest first`,'query as specified');
@@ -282,6 +282,15 @@ const srv=http.createServer((q,s)=>{let f=q.url.split('?')[0];if(f==='/')f='/ind
   await reset();ok(await ids()===first,'a reset does not bring it back');
   await since(day(-5));await o.evaluate(()=>setTag([A.get('W26')],'keep me',true));await since(day(0));ok(await ids()===first+',W26'&&await o.evaluate(()=>A.get('W26').searches.length===1),'a tagged one stays');
   await o.reload();await o.waitForSelector('.card');await calm();ok(await o.evaluate(()=>S[0].since)===day(0)&&await ids()===first+',W26','and all of it is saved');
+  // choosing the start date of a new search
+  const n0=await o.evaluate(()=>S.length);await tp('searches');await tp('add');await o.fill('#sname','From earlier');await o.fill('#swords','leader');
+  const put=async d=>{await o.fill('#ssince',d);asked=[];await tp('savesearch');await calm();await o.waitForFunction(()=>ui.view==='list'||ui.err);await calm();};
+  await put(day(1));ok(/cannot be in the future/.test(await T2())&&!asked.length&&await o.inputValue('#sname')==='From earlier','new search: future date refused, the rest kept');
+  await put('');ok(/Choose a start date/.test(await T2())&&await o.evaluate(()=>S.length)===n0,'new search: blank date refused');
+  await o.fill('#ssince',day(-10));await o.locator('#ssince').scrollIntoViewIfNeeded();await pic('17b-new-start-date');await put(day(-10));
+  ok(asked.some(a=>!a.validate&&a.p.oql.startsWith('get works since '+day(-10)))&&await o.evaluate(d=>S.length&&S[S.length-1].since===d&&POINT.searches[POINT.searches.length-1].since===d&&A.has('W26')&&A.has('W27'),day(-10)),'new search with an earlier date: saved, and finds articles from that day on');
+  await o.reload();await o.waitForSelector('.card');await calm();ok(await o.evaluate(()=>S[S.length-1].since)===day(-10),'and the date is still there after a reload');
+  await o.evaluate(async()=>{await deleteSearch(S[S.length-1],true);ui.search='';render();});
   // update from 1.2.0
   await o.evaluate(()=>tx('meta','readwrite',s=>{s.delete('point');s.put('2026-12-27','day');s.put({articles:[]},'dayStart');}));const was=await look();await o.reload();await o.waitForSelector('.card');await calm();
   ok(await look()===was&&await o.evaluate(async()=>{const k=await tx('meta','readonly',s=>s.getAllKeys());return k.includes('point')&&!k.includes('day')&&!k.includes('dayStart');}),'update from 1.2.0 loses nothing');
